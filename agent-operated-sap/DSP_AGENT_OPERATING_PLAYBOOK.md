@@ -42,13 +42,15 @@ productive tenant should enforce all of the following in code:
 1. **Exactly one browser target, by id, and its origin is checked** before every call. Never
    match a tab by URL substring: on a shared browser the first hit may be someone else's tab, or
    — in the same browser — a *different tenant* that happens to run the same scripts (a
-   development tenant on the default port; production on another).
+   development tenant and a production tenant under different ports).
 2. **A naming allow-list.** The tool refuses any object whose name does not start with one of its
    own prefixes.
 3. **Never touch an object whose `creator` is somebody else.** Check it before the write.
 4. **A closed list of POST targets** — the same three calls the Data Builder itself makes:
    compile (`buildcqn`, writes nothing), deploy (`deploy/<SPACE>/base`), and the repository call
-   that files the object into a folder. Nothing else can be posted.
+   that files the object into a folder. Nothing else can be posted. (Loading table content
+   through the Data Editor's `$batch` is a separate, explicitly enabled fourth target, attended
+   only: `DSP_DEPLOY_WITHOUT_DB_USER.md`.)
 5. **One object per invocation**, status checked (`#objectStatus = 1`) before the next.
 6. **A separate, read-only helper** for inspection that can only `GET` and **refuses an empty
    `ids=`** (an empty list returns the CSN of the *entire* space).

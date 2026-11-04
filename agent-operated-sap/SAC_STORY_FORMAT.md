@@ -24,7 +24,9 @@
   **`cdata` exactly as returned by `getContent`** (only entity fields edited inside it). No
   `updateOpt`, `ignoreVersion` or `contentSize` needed for an optimized story. ⚠️ Sending the inner
   object (`cdata = cdata.contentOptimized`) → `500 DASHBOARD_CONTENT_INVALID` — a nesting error that
-  reads like "the story is not writable".
+  reads like "the story is not writable". **Only on a copy with a scratch prefix**, after a fresh
+  `getContent` saved as a timestamped backup; read back and diff afterwards, with no editor tab open on
+  the story (write cycle: `VERIFICATION_LOOPS.md` §1).
 - **Create works headless** (§8), contrary to what an early "no create verb" test suggested (those
   `ILLEGAL_OPERATION` answers came from wrong payloads/resource types).
 - **The server validates almost nothing it stores** (§9). A story that saves with `200` can still fail to
@@ -46,7 +48,7 @@
 - `isOptimizedEnabled` matches the branch: `true` for optimized, `false` for classic. One branch
   per story.
 - Schema versions follow the SAC release of the last save (`contentOptimized.version` e.g. 4.24 ↔
-  2026.x); 20 schema versions coexisted on one tenant. `metadata.version` (edit revision) is
+  2026.x); several schema versions can coexist on one tenant. `metadata.version` (edit revision) is
   unrelated to the schema `version`. Don't set counters or versions by hand; the server assigns them.
 - **Story kinds:** plain optimized story; `TEMPLATE` and `COMPOSITE` (resource subtype, same format
   plus markers); `INSIGHT` (a Data-Analyzer document in classic dialect — `docType:"QueryBuilder"`,
@@ -54,9 +56,8 @@
   **not** a rename of `content` to `contentOptimized`.
 - Apps: **an analytic application is not a separate resource type** — it is a story whose `@app`
   entity has non-empty `scriptObjects`/events.
-- ⚠️ **Dumps contain secrets.** In a large corpus we found API-key literals in script-object
-  source, in a click handler, in a global variable default, and a JWT-shaped token in custom-widget
-  properties (the rule for authors: `../datasphere-sac-field-guide/SAC_SCRIPTING.md` §12 item 10). Treat story dumps as sensitive, redact values at credential paths before sharing or
+- ⚠️ **Dumps contain secrets.** Dumps *can* contain credentials: API-key literals in script-object
+  source, handlers or variable defaults, and tokens in custom-widget properties (the rule for authors: `../datasphere-sac-field-guide/SAC_SCRIPTING.md` §12 item 10). Treat story dumps as sensitive, redact values at credential paths before sharing or
   using a story as a generator template, and rotate real keys. Don't delete every `*Token*` key —
   filter tokens, permission tokens and UI vocabulary are full of that word.
 
@@ -230,7 +231,7 @@ widgets **[observed]**:
 | Block | Numeric point | Chart with dimension | Table |
 |---|---|---|---|
 | `persistedUqmQuery`, `preExecuteUqmQueryIds` | dispensable | dispensable | dispensable |
-| `persistedUdm` | dispensable | dispensable (cold start tested) | dispensable |
+| `persistedUdm` | dispensable | dispensable (cold start tested) | dispensable — **for non-planning widgets only**; planning tables need it (§6) |
 | `vizDefinition.ffQuery` / `dataRegion.ffQuery` | not needed (only as a script filter target) | **required**; minimum `{CType, DimensionsRepo, FilterRepo(measure selection)}` | **required** (+`relativeCoordinate`, `filterICElements` with filters) |
 | `initialUQMExternalState` | **required** | **required** | not needed |
 

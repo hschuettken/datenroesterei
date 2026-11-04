@@ -157,7 +157,7 @@ only on the browser domain; the direct API domain does not need it.
   endpoints.
 - **Stories:** `GET /api/v1/stories` lists `[{name, description, createdBy, id, created, changed,
   isTemplate, isSample, changedBy, openURL}]` — a **subset** of what the content library sees
-  (about 97 % in one tenant: what the principal may see). Not an inventory.
+  (what the principal may see; most, not all). Not an inventory.
 - **Multi actions:** `POST /api/v1/multiActions/<pkg>:<id>/executions` (+ `GET …/executions/<id>`)
   — a **user** token with Execute rights on the object; client-credentials → `403`
   (`598000998`), unknown id → `404` (`596000996`). The multi action must have
@@ -349,14 +349,14 @@ the Modeler can: models, dimensions, attributes, hierarchies, members, data acti
 actions, stories. It is real and it works — a complete planning model can be built end to end
 through it without touching the UI.
 
-**It is nevertheless not a production integration path, and in a regulated environment that
-judgement should not be close:**
+**It is nevertheless not a production integration path, and in an environment with strict audit
+requirements that judgement should not be close:**
 
 - no compatibility guarantee — SAP can change these endpoints in any quarterly release without
   notice, and nothing in the public documentation constrains them;
 - authentication rides on a **user identity** — a browser session or a user-context OAuth token
   with refresh token (§1.1) — never on a technical OAuth identity: exactly the audit-trail
-  property a regulated environment does not want (every API run is attributed to the token
+  property strict audit requirements do not allow (every API run is attributed to the token
   owner);
 - no SAP incident path when it breaks;
 - writes go through the same backend validation, but they produce no supported change record
@@ -391,7 +391,9 @@ If you do use it, these mechanics are what actually cost time:
 - **The read payload is not always the write payload.** For an **optimized story**, the
   `getContent` response's `cdata` is written back **unchanged**: `startEdit` →
   `updateContent {resourceId,name,description,cdata}` → `stopEdit` (`updateCounter` +1, the UI
-  shows the change); no `updateOpt` / `ignoreVersion` / `contentSize` needed. The failure that
+  shows the change); no `updateOpt` / `ignoreVersion` / `contentSize` needed. **Do this only on a copy with a
+  scratch prefix, after saving the fresh `getContent` as a timestamped backup, with no editor open on the story;
+  read back and diff afterwards** (`../agent-operated-sap/VERIFICATION_LOOPS.md` §1). The failure that
   looks like a non-writable projection is `500 DASHBOARD_CONTENT_INVALID`, caused by sending the
   **inner** object (`cdata.contentOptimized`) instead of the whole `cdata`. A captured UI save is
   needed only for *new* objects (`createTempContent`, `updateContentAndMoveResource`,

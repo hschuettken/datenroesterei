@@ -41,11 +41,11 @@ Rule: **a monitor has to be monitored** — by something that does not share its
 ## 3. Daylight-saving time takes a lap out of interval schedules
 
 On the night the clocks go back, an interval job in **local time** can lose a whole hour: the
-repeated hour is skipped. Reproduced with the exact library versions: a workflow engine's cron
-library jumped from 02:52 CEST straight to 03:07 CET (skipping the repeated 02:xx), and a
-`systemd` timer written with a local-time `OnCalendar` did the same
-(`systemd-analyze calendar --base-time=… '*:2,17,32,47'` shows it). A monitor and two job flows
-went quiet for ~75 minutes at once and an external watcher noticed.
+repeated hour is skipped. Reproduced: a cron library and a
+`systemd` timer written with a local-time `OnCalendar` both skipped the repeated hour (for
+example from `02:5x` summer time straight to `03:xx` winter time; `systemd-analyze calendar
+--base-time=…` shows it for the timer). Every interval job on such a scheduler goes quiet for
+the lost stretch, and only an external watcher notices.
 
 Fix, as a rule:
 
@@ -56,7 +56,7 @@ Fix, as a rule:
 - simulate the next two transitions with a virtual clock; a job scheduled inside the non-existent
   spring hour still runs once, an hour late — check that this is acceptable.
 
-Datasphere's own schedules (§1.6 of `../datasphere-sac-field-guide/DSP_PROGRAMMATIC_ACCESS.md`) are UTC — which is the safe case.
+Datasphere's own schedules (§1.6 of `../datasphere-sac-field-guide/DSP_PROGRAMMATIC_ACCESS.md`) are UTC: safe for interval jobs; a wall-clock business job needs its cron adjusted at each DST change.
 
 ## 4. Round trip: SAC planning data back into Datasphere, with a parity gate
 
@@ -65,9 +65,13 @@ Pattern for planning versions that live in SAC but must be read by Datasphere an
 over it is the Datasphere side):
 
 - A job exports each plan version from SAC and compares a **fingerprint** (SHA-256 over the sorted
-  rows) with the table content. Equal → **write nothing**. Different → `DELETE` + `INSERT` of that
-  version **in one transaction**. A second run reports "not written" for every version
-  (idempotent).
+  rows) with the table content. Equal → **write nothing**. Different → **stage first**: load the exported rows into a staging
+  table, validate completeness and parity there (row count and per-account sums against SAC;
+  **abort on unexpected emptiness** or a drop in row count beyond an agreed tolerance, so a
+  truncated or empty export can never replace good data), and only then `DELETE` + `INSERT` of
+  that version from the staging table **in one transaction**. A second run reports "not written"
+  for every version (idempotent). Develop this against a scratch landing table, not the one a
+  productive view reads.
 - **Parity gate** after each run: the sum per version × account (and per version × product group)
   must be equal in SAC (server-side aggregation), in the landing table **and** in the
   Datasphere view, tolerance one cent per row. Exit codes: 0 equal, 1 parity violated,

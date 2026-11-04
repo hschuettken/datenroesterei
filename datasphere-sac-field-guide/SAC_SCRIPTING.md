@@ -28,7 +28,8 @@ main frame** (readable over a browser automation channel), whereas a script's ow
 the story JSON do fire — when the key has the right shape.** [observed] Widget events are keyed
 `[{"story":"storyID"},{"<widgetToken>":"<widgetId>"}]`; **page** events are keyed
 `[{"appPage":"<pageId>"}]` — *without* the `story` part; timers `[{"timer":"<uuid>"}]`. In one
-test, 123 of 123 navigation targets driven by generated handlers worked with real clicks. An
+test, 123 of 123 navigation targets driven by generated **widget** `onClick` handlers worked with real clicks;
+page `onActive` / `onInitialization` handlers with the `appPage` key fired in later navigation tests. An
 earlier observation (one page's `onInitialization` ran, another page's `onActive` /
 `onInitialization` did not) is **not resolved — verify on your release**: candidate causes are
 the page-key shape and missing `appPages[]` metadata, which the editor derives on save. If a
@@ -544,13 +545,13 @@ measured in a tenant; none is visible from the code.
    must be reachable unauthenticated (item 4).
 10. **Never put a credential in script-object source, a click handler, a global-variable default
     or a widget property.** Story JSON is readable by everyone who can export or dump stories;
-    in a corpus of stories, credentials turned up in all four places. Route calls through a
+    credentials can end up in all four places. Route calls through a
     token-exchanging proxy; direct browser → data-platform calls fail on CORS and
     third-party-cookie rules inside the SAC iframe.
 
 ---
 
-## 13. Performance budget for scripted stories [documented unless noted]
+## 13. Performance budget for scripted stories [documented unless noted; weight budget: field observation, unverified on the current release]
 
 - Weight budget **5 units per page**: popup 0.2; button / dropdown / switch / panel / input 0.1;
   filter line 0.1; chart 0.3; table 0.6; geo map 1.0; expanded filter 0.4. (4.8 is already the

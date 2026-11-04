@@ -1,7 +1,6 @@
 # Spec-driven generation of Datasphere views, semantics and analytic models
 
-*Part of [agent-operated-sap](README.md). [field] — a large view chain with analytic models and a
-configuration-driven report engine built this way. The tooling is not published; the mechanism is.*
+*Part of [agent-operated-sap](README.md). [field] — a large view chain with analytic models built this way. The tooling is not published; the mechanism is.*
 
 **Thesis.** At more than a few dozen objects, hand-typed Datasphere models have a second source of
 truth the moment they exist — the model *and* whatever documents it. If one specification
@@ -53,7 +52,7 @@ not a decision per object:
 | kind of source table | pattern |
 |---|---|
 | master data, customizing | `ANALYTICAL_DIMENSION` |
-| finance, documents, states, machine/sensor data | `ANALYTICAL_FACT` |
+| finance, documents, states, high-volume measurement data | `ANALYTICAL_FACT` |
 | a document-flow edge list | `DATA_STRUCTURE` (it is a graph, not a fact) |
 
 Unknown kind → **stop with an error naming the missing mapping**, not a default.
@@ -149,11 +148,18 @@ approach exists to avoid.
 Regenerating is also a persistence event. The deploy step should:
 
 1. list which of this run's views are persisted;
-2. lift their persistence before deploying (so a structural change cannot leave a snapshot that
-   does not match the definition);
+2. **default: do not lift persistence.** Deploy, then check whether the snapshot is still valid
+   (`../datasphere-sac-field-guide/DSP_KNOWLEDGE.md` §5). Lift persistence beforehand only for bulk
+   runs where structural changes cannot be told apart, and only in a maintenance window with a
+   tested restore path;
 3. deploy;
-4. persist again — everything the pipeline owns, plus what a refresh chain maintains;
-5. verify the snapshot age afterwards (`../datasphere-sac-field-guide/DSP_KNOWLEDGE.md` §5).
+4. persist again where needed and **retry once on the typical first failure** (the first `PERSIST`
+   right after a deploy tends to fail); check that the follow-up activity is not
+   `CANCEL_PERSISTENCY`;
+5. verify the snapshot age and row count afterwards (same section). A lifted view is virtual
+   in between, so downstream readers see live-computation cost, not an empty table.
+
+Do not use `REMOVE_PERSISTED_DATA` in front of a `PERSIST`; see the same section.
 
 Also: a persisted view needs a task chain with a schedule (§5 there), or it should be left virtual.
 
@@ -163,9 +169,8 @@ A generated model that is checked only by the generator's own test proves little
 
 - **Parity against the previous implementation, cell by cell,** on the displayed value over
   several periods — zero deviations. The cells that *did* differ were then examined one by one and
-  turned out to be bugs of the old version (quantities blanked by a currency conversion; ratios
-  whose operands were not converted; a point-variance without a comparison base that showed the
-  margin itself). Each became its own test.
+  turned out to be bugs of the old version (typically conversion and base-handling errors).
+  Each became its own test.
 - **A second implementation of the figure**, written independently from the raw fact (direct SQL
   on the source view), compared to the pipeline's output to the cent.
 - **Reconciliation views** in the model itself (quality layer) — see
@@ -177,61 +182,46 @@ A generated model that is checked only by the generator's own test proves little
 
 ---
 
-## 9. A configuration-driven report engine
+## 9. Configuration instead of regeneration
 
 The spec-driven idea scales one level up: instead of generating a view per report, generate a
-**fixed chain of views once** and put each report into **configuration tables**. A second report
-is then a handful of `INSERT`s, no SQL. The point of the pattern: a first version that is wired to
-exactly one report layout cannot be extended without new SQL.
+**fixed chain of views once** and keep the report content in **configuration tables**. A further
+report is then table maintenance, not new SQL. A first version that is wired to exactly one report
+layout cannot be extended without new SQL.
 
 **Two kinds of change, two mechanisms.**
-- **Structure** — which fact, which grain, which characteristics can be selected — changes rarely
-  and means *"regenerate"* (a specification file → DDL + views).
-- **Content** — measures, formulas, columns, cells, reports — changes constantly and is *table
+- **Structure** (which fact, which grain, which characteristics can be selected) changes rarely
+  and means *"regenerate"*: a specification file produces DDL and views.
+- **Content** (measures, formulas, columns, reports) changes constantly and is *table
   maintenance*.
 
-| Hard-wired in a single-report version | Configuration in the engine |
-|---|---|
-| a row = a measure = one sheet | a **KPI catalogue** separate from the **report layout** (report, rows, columns); helper rows are simply KPIs no report shows |
-| two row ids named in the `WHERE` of one view | a **relative-year selection** usable by any KPI |
-| a list of row ids for stock-type figures | a KPI property `TIME_AGGREGATION` = `SUM` / `LAST` / `FIRST` / `AVG` |
-| selection on one interval | any characteristic from the spec: range / pattern / list / relative year, plus **exclusion** via a sign flag |
-| rules: only a quotient, max 3 operands, 2 stages of different shape | numerator / denominator as **any number of weighted operands** (covers sum, difference, quotient, scaling); 3 stages of the same shape |
-| prior year as a *version* | prior year and prior period as a **time offset**; an override replaces only the window and keeps the offset |
-| "year to go forecasts" as a special case in the bridge | a **mixed version**: actuals up to the reporting period, then forecast — "forecast FY" is an ordinary column |
-| two currency variants as fixed columns in eight views | **currency view as a dimension**; a new conversion = one row plus a rate-date rule |
-| the empty cells written out one by one (hundreds) | **exception rules with placeholders** (row, row group, column, column group); the most specific wins |
-| — | a **cell override** (a cell with its own selection, as in a classic query's cell with own selection) |
-| every time view for every version | **demand-driven**: only the combinations (time view × version × currency) that a column, a cell override or a formula operand needs are calculated |
+Generic design alternatives, in the order they tend to matter:
 
-**The chain** (generated, a fixed set of views): demand from columns and overrides → operands resolved per
-demand → report cell definition (grid, overrides, presentation) → source version × currency the
-fact must deliver → bridge × demand → fact + version role + currency view (conversion only
-where demanded) → base KPIs (generated selection predicates) → time views (window × offset;
-every combination of a window such as `PER, QTD, YTD, YTG, FY, R12M` with an offset such as `CY, PY, PP`) → three formula stages → value
-cells (one equi-join of the KPI matrix onto the cell definition) → column formulas → **one long
-result fact** over all reports.
-
-**The contract to the analytic model is fixed** — numerators and denominators as additive
-measures, `DISPLAY = Q(NUM1,DEN1) − Q(NUM2,DEN2)` evaluated *after* aggregation — so one model
-serves any number of reports; a new report adds only the key `REPORT_ID`.
+- Keep a **measure catalogue** separate from the **report layout**; helper measures are simply
+  catalogue entries no report shows.
+- Make the **time dimension (period, cumulative, prior-year offset) a property of the layout**,
+  not of the catalogue, and compute only the combinations a report actually needs.
+- Treat **currency or unit variants as a dimension**, not as duplicated columns or views.
+- Express formulas as weighted sums of catalogue entries over weighted sums (linear-fractional), and evaluate
+  them *after* aggregation in the analytic model. Everything else (products, MIN/MAX, IF) is a new
+  rule type in the generator, not an interpreter in SQL.
+- Use **rules with placeholders and a most-specific-wins order** instead of writing out blank cells one by one.
+- Fix the **contract to the analytic model** (additive numerator and denominator measures, ratio
+  after aggregation) so one model serves any number of reports; a new report adds only its own key.
 
 **Honest limits.**
-- Formulas are *linear-fractional*: (Σ weighted operands) / (Σ weighted operands). Products of two
-  KPIs, MIN/MAX and IF logic do not fit; if needed, add a rule type to the generator rather than an
-  interpreter.
 - A formula on a *ratio row* is right at leaf grain but not aggregation-safe; as a **column**
-  formula (`DIFF` on a ratio row) it is.
-- Column formulas have one stage; overrides nest over two stages; three formula stages are
-  generated (more = a number in the spec). Each stage re-reads the chain below it — on large
-  volumes **persist the time-view layer** to break the repeated evaluation.
-- Because only the demanded combinations are computed, a single report × period stays cheap even
-  over many organisational units.
+  formula over the ratio it is.
+- Every formula stage re-reads the chain below it; on large volumes **persist the intermediate
+  layer** to break the repeated evaluation (subject to the persistence rules in §7).
+- Computing only the demanded combinations keeps a single report x period cheap even over many
+  organisational units.
 
-**Maintaining the configuration in a spreadsheet** has three silent failures — `=` notation
+**Maintaining the configuration in a spreadsheet** has three silent failures: `=` notation
 becomes a formula, `''` becomes `NULL` in CSV, over-long values reject the whole change set at
-load; and the variance convention (`%A` divides by the absolute base) matters. See
+load. The variance convention (`%A` divides by the absolute base) matters too. See
 `../datasphere-sac-field-guide/DSP_KNOWLEDGE.md` §13.
+
 
 ---
 

@@ -13,7 +13,7 @@
 3. **Read fresh, change the fresh copy, write the whole thing** (`SAC_STORY_FORMAT.md` §0; writes are replace).
    Never write from a copy you read earlier: someone (or the server) may have changed the object.
 4. **Read back and diff** against the backup: only the intended paths may differ. Expect and whitelist the
-   server's own normalisations (§5).
+   server's own normalisations (§4).
 5. **Reload and render** (§3). A story that saved is not a story that loads.
 6. **Tell the human editor session to reload without saving.** Any editor tab opened before your write
    holds the old state and overwrites yours on save.
@@ -67,43 +67,34 @@ After a write that should only add things, prove it:
 
 **Expected noise** (harmless, but whitelist it so a real diff stands out): regenerated GUIDs of variable
 selections; a quick-action flag or drill-manager repo removed from charts; `dynamicTimeFilter*` arrays dropped from
-table entities; query-model strings re-normalised; `persistedUqmQuery`, `persistedUdm`,
+table entities; query-model strings re-normalised; `persistedUqmQuery`, `persistedUdm` (non-planning widgets only; a planning table needs its planning `persistedUdm`,
+`SAC_STORY_FORMAT.md` §6),
 `preExecuteUqmQueryIds`, `variableContainers` **shrinking** (server-side caches rebuilt on demand); a table
 gaining an extra column entry and different column widths after a UI save; `isLegacy:true` on calculations.
 The only cost of a shrunk cache is the missing first-start optimisation until the next UI save.
 
 ## 5. Make removal a small-step operation
 
-Deleting pages from a story in a **single** push (9 pages, ~160 entities, all indices, bookmarks, thresholds and
+Deleting pages from a story in a **single** push (several pages, hundreds of entities, all indices, bookmarks, thresholds and
 metadata of the removed pages — a self-check said the remaining pages were byte-identical) saved with `200` and
 left the story at "Loading your story" for every page, with **no console error**. The restore from the backup (same
 write path) fixed it at once. The cause was not found. Lessons: (a) a restore path that you have *tested* is what
 makes risky writes acceptable; (b) when removing, go in small steps — pages only, then entities, then registries —
 pushing and loading after each; (c) a human tidy-up in the UI did the same job without breaking anything, and
-produced the cleanest result (3 pages, 25 entities, 9 s start vs a long load).
+produced the cleanest result.
 
 ## 6. Gates for generated text
 
 If an LLM writes commentary into a dashboard, put a **deterministic gate** between the model and the page:
 
-- The model receives **facts only** (synthetic or pre-aggregated), never raw data access; it returns text with
-  **placeholders** (slot-filling: `{revenue_delta|pct}`), the gate substitutes the values from the fact table.
-- The checker rejects: invented ids, free digits, percent signs outside placeholders, number words and
-  compressions ("a third"), wrong direction word for the sign (falls/rises), causality without a declared driver,
-  free time references ("since the start of the year"), missing mandatory facts, identifiers containing digits,
-  wrong rounding, lost sign, stale numbers, wrong scale.
-- Keep a **golden set** of valid and invalid texts (the invalid ones outnumbering the valid) as a
-  regression test for the checker itself, plus a test that every static fallback text passes the gate.
-- A **kill switch** produces the template text without any model call; the numbers are identical.
-- Measure the **accept / reject rate** of real model answers: a meaningful share is rejected (missing
-  mandatory fact, wrong direction word, free number or magnitude word, wrong word for a bridge item). Some
-  failures **pass a pure number check** and are caught only by semantic rules — a "falls by <x>" for a bridge
-  item that is a *contribution to the result* (not a movement), or a "since the start of the year from <x>"
-  where the start value belonged to a different year. So the checker needs direction, time-reference and
-  causality rules, and still does not certify that an *allowed* relationship is true.
-- Label generated text as AI-formulated with the check status; do not let the model send anything that triggers a
-  write (a submit/approve action stays a local template, never model output); a runtime tripwire refuses any outgoing
-  request whose body contains numeric values that should have stayed local.
+- The model receives **facts only** (pre-aggregated or synthetic), never raw data access. It returns text with
+  **placeholders**; the gate substitutes the values from the fact table.
+- The checker rejects free digits, invented identifiers, wrong direction words, unsupported causality and
+  missing mandatory facts. It does not certify that an *allowed* relationship is true, so add semantic rules
+  where a pure number check passes a wrong sentence.
+- Keep a **golden set** of valid and invalid texts as a regression test for the checker itself, and a
+  deterministic template fallback that passes the same gate.
+- Label generated text as AI-formulated with the check status, and never let model output trigger a write.
 
 ## 7. Measuring load time without fooling yourself
 
@@ -116,10 +107,10 @@ If an LLM writes commentary into a dashboard, put a **deterministic gate** betwe
   state into a static widget filter); a refresh round for thresholds doubles requests (`SAC_THRESHOLDS_TRAFFIC_LIGHTS.md` §3);
   a script-carrying story builds roughly 2× the assets.
 - **A slow page may be a slow model.** A page that opens several queries at once against a federated
-  analytic-model fact view which re-aggregates a large measurement table per query, and filters only after the
+  analytic-model fact view which re-aggregates a large fact table per query, and filters only after the
   aggregation, is slow in parallel even if each query alone is tolerable (the queries share the space's CPU and
   the filter is not pushed down). **Persisting the view** (and scheduling its refresh) removes the repeated
-  aggregation; occasional fast runs before that are cache hits, and the cache is cold after every delta load.
+  aggregation; occasional fast runs before that are cache hits, and the cache is probably cold after every delta load [inferred].
   Prove such a change with: a counted number comparison before/after (raw sums equal), a pixel comparison, the
   persisted object's age/refresh schedule, and a back-out (definition unchanged, persistence can be removed).
   Persistence lifecycle and its traps: `../datasphere-sac-field-guide/DSP_KNOWLEDGE.md` §5.
@@ -135,6 +126,8 @@ If an LLM writes commentary into a dashboard, put a **deterministic gate** betwe
   don't support input mode" does not mean "no planning over live" (`../datasphere-sac-field-guide/SAC_KNOWLEDGE.md` §12).
 - **Write the evidence level next to the claim** (observed / documented / hypothesis) and move the claim up a level
   only after the test; keep corrected statements visible (strike-through with the date) instead of silently
-  replacing them — later readers meet the old statement in other documents.
+  replacing them — later readers meet the old statement in other documents. (Where this collection replaced
+  an earlier claim, the replacement says so in one line, e.g. "corrected 2026-11: was …"; the threshold
+  doc keeps the full history.)
 - **Know what you could not read.** When a protected resource's byte hash differs from your first read and you did not
   write to it, say "cause unknown", do not "restore" it.

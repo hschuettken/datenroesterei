@@ -43,7 +43,7 @@ Start with [the guide's own README](datasphere-sac-field-guide/README.md). Two w
 material: [Five ways SAP Datasphere tells you everything is fine](https://layer8.schuettken.net/datasphere-silent-failures/)
 and [The data action ran green and wrote nothing](https://layer8.schuettken.net/sac-planning-writes-nothing/).
 
-### [`agent-operated-sap/`](agent-operated-sap/) — ten documents, ~1,960 lines
+### [`agent-operated-sap/`](agent-operated-sap/) — ten documents, ~1,990 lines
 
 How an LLM agent drives SAP Analytics Cloud and Datasphere — and how to know afterwards that it
 worked. Headless SAC access (authorization code + refresh token instead of a browser session),
@@ -70,7 +70,7 @@ server. Built for tables in the billion-row class (ACDOCA and similar):
 The three design decisions behind it are written up in
 [Exporting billion-row tables from ABAP](https://layer8.schuettken.net/exporting-billion-row-tables-from-abap/).
 
-### [`bw-field-notes/`](bw-field-notes/) — classic BW and BW/4HANA, ~1,070 lines
+### [`bw-field-notes/`](bw-field-notes/) — classic BW and BW/4HANA, ~1,080 lines
 
 Three documents on the ABAP side of the platform: the tables that tell you what a load actually
 did (`RSBKREQUEST` / `RSPMREQUEST` and the rule of three: read → transferred → activated), the

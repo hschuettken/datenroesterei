@@ -209,7 +209,7 @@ WHERE DATAB >= '20220101'                            -- cut off ancient records
     branches. A single row with factor 0 can kill a whole report query, although that row is not
     even part of the result. Write **every** division as `n / NULLIF(d, 0)`,
     also behind a `CASE`. Highest risk: views that compute over *somebody else's* master data
-    (rates, conversion factors, headcount) — a rate row with factor 0 exists in real data.  [field]
+    (rates, conversion factors) — a rate row with factor 0 exists in real data.  [field]
 
 20. **What does deploy (checked, because the CTE/`VALUES` list above makes people expect
     more restrictions):** `ROW_NUMBER() OVER (PARTITION BY … ORDER BY …)`,
@@ -301,9 +301,9 @@ a busy state of the preview pane, not a SQL error. Measure twice before drawing 
 ### A persisted view is a snapshot with no owner
 
 A persisted view shows the state of its **last run** — not of its sources. If nothing schedules
-that run, the view keeps serving an old state with no error, no warning and a green tick. In one
-model two persisted views stood on a snapshot weeks old; **a large share of the rows
-was missing**, and a whole side of a cockpit calculated on the old stock. Nobody
+that run, the view keeps serving an old state with no error, no warning and a green tick. A
+persisted view can serve a snapshot weeks old while a report side calculates on it;
+**a large share of the rows may be missing**. Nobody
 had changed anything, which is exactly why nobody looked.  [field]
 
 The rule: **persisting a view means three things, not one** — a task chain with a `PERSIST`
@@ -316,8 +316,8 @@ Pattern for the refresh chain:
 - only `PERSIST` nodes (`taskIdentifier {applicationId: VIEWS, activity: PERSIST, objectId}`),
   run in parallel when the views do not depend on each other, hourly is plenty;
 - **no `REMOVE_PERSISTED_DATA` in front of the `PERSIST`.** A new persist replaces the old
-  snapshot; a remove-then-persist that fails midway leaves an **empty** table instead of a
-  stale one — worse, because it looks like a data loss;
+  snapshot; a remove-then-persist that fails midway leaves the view without a snapshot (virtual,
+  or empty if the chain stops) instead of a stale one — worse, because it looks like a data loss;
 - a maximum age for the check of roughly **twice the schedule interval**.
 
 ### Tooling that deploys must handle persistence itself
@@ -327,12 +327,16 @@ list above says the task log of that deploy shows `REMOVE_PERSISTED_DATA`; in ot
 was not reported anywhere we looked — **verify on your release** which of the two you get. A deploy
 script that does not look at persistence ends up with a view that has no matching snapshot, or
 with an orphaned one. Observed workable rule for generated deployments: before deploying, list
-which of the run's views are currently persisted; lift the persistence of those; deploy; persist
-them again afterwards (plus everything that a refresh chain maintains).  [field]
+which of the run's views are currently persisted; deploy; check whether the snapshot survived;
+persist again where needed (plus everything that a refresh chain maintains), **retrying once on
+the typical first failure**, then check that the follow-up activity is not `CANCEL_PERSISTENCY`
+and that the snapshot timestamp is fresh.  [field]
 
-This sits next to the measurement above that a deploy *without* a structural change keeps the
-snapshot: the lifting step is cheap insurance for the structural case you cannot always tell
-apart in a bulk run.
+Lifting persistence before the deploy is the exception, not the rule: use it only for bulk runs
+where structural changes cannot be told apart, in a maintenance window, with a restore path you
+have tested. Between lift and re-persist the view is virtual (slow, not empty), and the
+re-persist runs into the first-`PERSIST` failure above. A deploy *without* a structural change
+keeps the snapshot, so for those lifting only costs rework (measurement above).
 
 ### Scheduled runs need a live consent
 
@@ -416,7 +420,7 @@ Observed on one tenant; verify on yours before relying on any of it.  [field]
 - Rates may be maintained only **from the group currency to the foreign currency** — the
   reciprocal then has to be derived. A **negative** `UKURS` means indirect quotation (quantity
   quotation); `FFACT`/`TFACT` apply on top.
-- Rate types with a *moving* effective day (average rates dated the 22nd, 21st, 23rd …) are not
+- Rate types with a *moving* effective day (average rates dated on varying days) are not
   found by a join on a fixed date. What the report needs is **"last rate ≤ period end"**.
 - A rate row with factor 0 exists in real data — see §4.19.
 
@@ -768,9 +772,8 @@ test data should be able to say that sentence before an audience does.
 
 ### A ratio is two additive measures, never an average of a distance
 
-A delay measured as "days between the frozen delivery date and the goods-receipt date" lives on a
-fact whose rows are goods receipts *and* invoices. The delay column is `NULL` on invoice rows.
-Declared as an `AVG` measure, the model returned **exactly half** the true value: the aggregation
+A duration measure (days between two dates) lives on a fact whose rows are of two kinds, and the
+column is `NULL` on one kind. Declared as an `AVG` measure, the model returned **exactly half** the true value: the aggregation
 divided the sum by the count of **all** rows, not of the measured ones. No error, every SQL check on the underlying rows was correct.  [field]
 
 Fix, and a rule: expose an **additive numerator** (sum of days, `0` outside the measurement)
@@ -794,8 +797,8 @@ are missing from the ratio.
 
 ### A clearing date is not a payment
 
-A view that takes the latest clearing date per document chain as "paid" counts a document cleared by a
-**reversal** as paid, and the lead time from invoice to payment shrinks with every cancelled invoice. The clearing *type* has to be part of the definition — only the clearing that
+A status derived from any clearing date counts a document cleared by a
+**reversal** as completed, and the derived lead time shrinks with every cancelled document. The clearing *type* has to be part of the definition — only the clearing that
 is a payment may set the "paid" stage and the payment date. Check the distinct values of the
 clearing-type field before you name anything "paid".  [field]
 
@@ -827,7 +830,9 @@ report engine that carries numerator and denominator as separate additive measur
 Two SAC table features were communicated to a client as hard limits, and an architecture
 recommendation (deviations as separate measures) was derived from them — both were wrong.
 Thresholds *can* be limited to individual column members (the filter block of the threshold
-dialog is a multi-select over the members of each axis), and number scaling *does* exist — several
+dialog is a multi-select over the members of each axis; in a story written through the API the
+widget must also apply it, i.e. its threshold binding's `selectedDimensions` has to equal the
+filter dimensions, `../agent-operated-sap/SAC_THRESHOLDS_TRAFFIC_LIGHTS.md` §2), and number scaling *does* exist — several
 screen heights below the fold of the Format panel, scoped to a region rather than a row. And a
 validation-rule option that two review rounds had removed as "invented" turned out to exist
 verbatim in the help. The rule for a knowledge base: adding a precise claim (an option name, a
@@ -852,7 +857,7 @@ generated SQL were verified — not target *values*.** The delete path through a
    a full snapshot.
 3. **Delta where the volume is.** Inbound: replication flow → local table **with Delta Capture** →
    graphical delta transformation flow → Delta-Capture target. Decide Delta Capture **when you
-   create the table** — it cannot be switched on later.
+   create the table** — in our probe the switch was disabled on a deployed table (SAP KBA 3630734 describes an exception for exported tables — verify, unverified here).
 4. **No system delta → build a watermark** (§14.3). The target table is the pointer.
 5. **Never full-load `UPSERT` on large volume.** The key comparison happens in memory and can
    lock the space (§14.4).
@@ -948,7 +953,7 @@ where "CHANGED_AT" >= add_days((select coalesce(max("CHANGED_AT"), to_timestamp(
 ```
 
 `N` = longest expected lateness (days; `add_seconds` for hours). `UPSERT` by key makes the overlap
-idempotent. `>` loses rows with an identical timestamp and rows committed late. Use the **source's
+idempotent. By construction, `>` can lose rows with an identical timestamp and rows committed late [inferred]. Use the **source's
 change marker, never the load time**.
 
 **3. Deletes.** Neither a watermark nor a transformation flow sees a hard delete in the source,
@@ -967,10 +972,15 @@ rows:
 ```sql
 select s.* from <S> s left join <T> t on t.<KEY> = s.<KEY>
 where t.<KEY> is null
-   or t.ROW_HASH <> hash_sha256(to_binary(coalesce(s.<A>,'') || '|' || coalesce(s.<B>,'')))
+   or t.ROW_HASH <> hash_sha256(to_binary(
+        case when s.<A> is null then '~N;' else '~V' || length(to_nvarchar(s.<A>)) || ':' || to_nvarchar(s.<A>) || ';' end ||
+        case when s.<B> is null then '~N;' else '~V' || length(to_nvarchar(s.<B>)) || ':' || to_nvarchar(s.<B>) || ';' end))
 ```
 
-Full source scan per run, small write volume. Catch `NULL`s with `COALESCE`. [inferred, untested]
+Full source scan per run, small write volume. Serialise **typed, length-prefixed, with an explicit
+NULL marker**: a plain `coalesce(x,'') || '|' || …` makes `NULL` equal to `''` and lets an
+embedded delimiter shift values between columns. Use a fixed format for numbers and dates (not
+locale-dependent) and the same expression on both sides. [inferred, untested]
 
 **5. Adapter idea.** Run your own logic once through pattern 2 or 4 into a *new* Delta-Capture
 table and use the native delta downstream. A flow writing into `_Delta` yields `Change_Type = 'L'`.

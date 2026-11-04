@@ -25,7 +25,7 @@ rails and read-back checks that make those mistakes loud.
 | 4 | [`SAC_STORY_FORMAT.md`](SAC_STORY_FORMAT.md) | you read, patch or generate stories: envelope, entity graph, data binding, cache layers, the headless create path, scripts in the `@app` entity, rendering traps |
 | 5 | [`SAC_THRESHOLDS_TRAFFIC_LIGHTS.md`](SAC_THRESHOLDS_TRAFFIC_LIGHTS.md) | thresholds do not colour in a generated story: the three things that must agree, `selectedDimensions`, the first-request problem |
 | 6 | [`SAC_PLANNING_OBJECTS_API.md`](SAC_PLANNING_OBJECTS_API.md) | you create, validate, run and read back data actions, multi actions, models and versions as JSON objects |
-| 7 | [`DSP_SPEC_DRIVEN_GENERATION.md`](DSP_SPEC_DRIVEN_GENERATION.md) | you generate Datasphere views, semantics and analytic models from a specification — mechanism, trap linter, deploy order, a configuration-driven report engine |
+| 7 | [`DSP_SPEC_DRIVEN_GENERATION.md`](DSP_SPEC_DRIVEN_GENERATION.md) | you generate Datasphere views, semantics and analytic models from a specification — mechanism, trap linter, deploy order, configuration instead of regeneration |
 | 8 | [`DSP_DEPLOY_WITHOUT_DB_USER.md`](DSP_DEPLOY_WITHOUT_DB_USER.md) | you must deploy into a tenant where you have no database user |
 | 9 | [`VERIFICATION_LOOPS.md`](VERIFICATION_LOOPS.md) | an agent writes to SAC and you need the loops that catch silent failure: write cycle, request capture, render checks, regression diffs, gates for generated text, claims discipline |
 | 10 | [`DSP_AGENT_OPERATIONS_MONITORING.md`](DSP_AGENT_OPERATIONS_MONITORING.md) | what the agent deployed has to *stay* correct — content checks, dead-man switches, daylight-saving schedules, write-back parity |

@@ -39,6 +39,11 @@ Filling such a table without a database user or CSV dialog: the OData `$batch` r
 Editor, with change sets of ~100 rows (`../datasphere-sac-field-guide/DSP_PROGRAMMATIC_ACCESS.md` §1.5; without a change set the
 behaviour differs between releases — verify on yours).
 
+This is a **fourth POST target** outside the three in the safety net below. Enable it explicitly
+and per table (own-prefix tables only, key-existence check first, `$count` afterwards). It
+carries the §1.5 restrictions: attended only, and on a productive tenant only under the change
+control described there.
+
 ## The safety net
 
 Everything in `DSP_AGENT_OPERATING_PLAYBOOK.md` §2 applies and is not optional here: one browser

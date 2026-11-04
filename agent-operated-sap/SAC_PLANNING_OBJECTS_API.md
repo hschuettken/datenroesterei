@@ -2,7 +2,7 @@
 
 > What data actions, multi actions, planning models, versions and planning-enabled story tables
 > look like as stored objects, and how an agent creates, validates and runs them without the UI.
-> Reverse-engineered from the front end and a tenant with a large number of data actions, then
+> Reverse-engineered from the front end, then
 > verified live on disposable scratch copies. Unsupported internal layer — see `../datasphere-sac-field-guide/SAC_APIS.md` §6
 > for the governance caveat. Builds on `../datasphere-sac-field-guide/SAC_KNOWLEDGE.md` §13 (authoring a data action), whose listing and validation
 > statements have been corrected there (§13.4, §13.5). Field notes, no customer-specific information.
@@ -24,7 +24,7 @@
 - **Listing exists:** `contentlib searchAllResources` with `resourceTypes:"PLANNINGSEQUENCE;MULTIACTIONS"`
   (`;`, not comma) returns them server-side filtered (`../datasphere-sac-field-guide/SAC_KNOWLEDGE.md` §13.4).
 - **Run:** a multi action via the **public API** (`POST /api/v1/multiActions/<pkg>:<id>/executions`);
-  a data action directly via `objectmgr callFunction` (§3). Prefer the multi action — documented, stable, status endpoint.
+  a data action directly via `objectmgr callFunction` (§2). Prefer the multi action — documented, stable, status endpoint.
 
 ## 1. The calling conventions behind the verbs
 
@@ -58,7 +58,7 @@ allowAllMember, cardinality:"SINGLE"|"MULTI", value:{memberId,hierarchyName} (SI
 dimension's id differs per model; take it from the model's `dimensions[type=VersionDim]`. Script reference
 `%displayKey%`; in other steps `{paramRef:"displayKey"}`.
 
-**Step types** (a large tenant: ≈82 % `SCRIPT`, then `COPY`, `CROSSMODELCOPY`, `NESTED_SEQUENCE`, `ALLOCATION`,
+**Step types** (`SCRIPT` dominates in practice, then `COPY`, `CROSSMODELCOPY`, `NESTED_SEQUENCE`, `ALLOCATION`,
 `DELETE_FACTS`, `CONVERSION`; some steps `disabled:true`). Common member-context shape:
 ```jsonc
 "sourceContext": {
@@ -78,7 +78,10 @@ dimension's id differs per model; take it from the model's `dimensions[type=Vers
   interpretation); it can be a number parameter at run time. [documented]
 - `CROSSMODELCOPY`: `{sourceCubeId, sourceContext (source version REQUIRED), writeMode, mappings:{<targetDim>:{sourceDimensionId,
   autoMappingStrategy:"IDENTICAL_NAMES"|…, completionMode:"MANUAL"|"IGNORE"|"DEFAULT", memberMappings, defaultMember}}}`.
-  ⚠️ `completionMode:"MANUAL"` fails (`E0302013`) when the source holds a member the target lacks — use `IGNORE`.
+  ⚠️ `completionMode:"MANUAL"` fails (`E0302013`) when the source holds a member the target lacks. **Keep that
+  failure as the default**: map the missing members (`memberMappings`/`defaultMember`) or fix the target
+  master data. `IGNORE` silently drops the source rows of those members, so use it only with explicit
+  approval of the exclusion list and a reconciliation of totals afterwards (source vs target, per version).
 - `ALLOCATION`: embedded structured allocation `{keepSource, overwriteTarget, iterations, sourceDimensions,
   driverDimensions, targetDimensions, referenceDimensions, allocationRules[{source,driver,target}], targetBookingAccount}`.
   There are no separate allocation-process objects (`../datasphere-sac-field-guide/SAC_KNOWLEDGE.md` §6).
@@ -94,9 +97,12 @@ dimension's id differs per model; take it from the model's `dimensions[type=Vers
 # create → {id:{type,name,package}, version:1, extended:{maxSeverity:"V"|"E", validationResult}}
 call("objectmgr","createObjectOfType",{"p1":"PLANNINGSEQUENCE","p2":sequence_without_id,
      "p3":{"resourceOptions":{"target":{"parentResourceId":<folder>,"name":"<scratch-prefix>_…","description":"…"}}}})
-# change (replace, not patch)
-call("objectmgr","updateObject",{"p1":{"type":"PLANNINGSEQUENCE","name":<id>,"package":<pkg>},"p2":-1,
-     "p3":sequence_without_id,"p4":{"ignoreVersion":True,"resourceOptions":{"target":{"name":…,"description":…}}}})
+# change (replace, not patch) — on a scratch copy first; send the version you just read
+cur = call("objectmgr","readObject",{"p1":{"type":"PLANNINGSEQUENCE","name":<id>,"package":<pkg>},"p2":False,"p3":{}})
+backup(cur)                                   # timestamped copy of the stored definition
+call("objectmgr","updateObject",{"p1":{"type":"PLANNINGSEQUENCE","name":<id>,"package":<pkg>},
+     "p2":cur_metadata_version,"p3":sequence_without_id,
+     "p4":{"resourceOptions":{"target":{"name":…,"description":…}}}})   # abort on a version conflict, never retry blindly
 # validate, nothing stored
 call("objectmgr","callFunction",["PLANNINGSEQUENCE","validate",
      [{"scope":"DESIGNER","sequenceMetadata":sequence,"loadScriptContents":False,"bDefaultCubeChanged":False}]])
@@ -104,7 +110,11 @@ call("objectmgr","callFunction",["PLANNINGSEQUENCE","validate",
 - A new object lands in the tenant's current namespace; the folder is `parentResourceId`. "Save as" in the UI uses
   `target.copiedSourceObjectId`; passing that in `createObjectOfType` was accepted and produced a new object with the
   source's content [observed].
-- `updateObject` with `p2:<metadata.version>` and no `p4` is the older form; both work.
+- `updateObject` with `p2:<metadata.version>` and no `p4` is the older form; both work. A variant with
+  `p2:-1` and `p4:{ignoreVersion:true}` also exists in the front end [js]: it **bypasses the concurrency
+  check and can overwrite another editor's changes**. It is not needed for the flow above. If an endpoint
+  genuinely requires it, read the object immediately before, compare the version with your base, and abort
+  if it moved. Run `validate` before saving, and read the object back and diff it afterwards.
 - The validation result: `sequenceMessages`, `stepMessagesByStepId{<stepId>:{<code>:[{line,severity,start,stop,message{code,args}}]}}`,
   `parameterMessagesByScope`, `executionConfigurationMessages`; `extended.maxSeverity` `"V"` valid / `"E"` error.
   (A parse error hides the semantic errors behind it, `../datasphere-sac-field-guide/SAC_KNOWLEDGE.md` §12.)
@@ -117,12 +127,15 @@ objectmgr callFunction ["PLANNINGSEQUENCE:<pkg>:<id>","execute",
   [ {syncMode:true, localCurrency:"", autoPublish:{enabled:false,filterOutReadOnlyFacts:false},
      planningArea:{type:"Default"}, variables:[], requestId:<uuid>, debugSessionId:null, mdsVariables:[]},
     {},                                    // 2nd argument must NOT be null ("oInfo is null")
-    [ {id:{displayKey:"TargetVersion",scope:null}, value:{memberId:"public.Plan", hierarchyName:null}} ],   // numbers: value:"3"
+    [ {id:{displayKey:"TargetVersion",scope:null}, value:{memberId:"<TARGET_VERSION>", hierarchyName:null}} ],   // numbers: value:"3"
     [] ]]
 ```
-2–4 s per action. `executeFromUI` returns only the preparation (`hasUnconfiguredParameters`). ⚠️ **Side effect:** a run
-without auto-publish on a **public** version leaves the caller's *public edit mode* open
-(`../datasphere-sac-field-guide/SAC_KNOWLEDGE.md` §12) — test on private versions or choose auto-publish deliberately.
+2–4 s per action. `executeFromUI` returns only the preparation (`hasUnconfiguredParameters`). The example
+targets a **private** version (`private.<…>`, or `<TARGET_VERSION>`): run actions on private copies first. ⚠️ **Side
+effects:** a run without auto-publish on a **public** version leaves the caller's *public edit mode* open
+(`../datasphere-sac-field-guide/SAC_KNOWLEDGE.md` §12), and **auto-publish publishes every unpublished change of the
+target version, not just this run's** (`../datasphere-sac-field-guide/SAC_KNOWLEDGE.md` §7.2) — including edits made
+outside the action. Choose auto-publish deliberately, and only on a version you own.
 
 ## 3. Multi action (`MULTIACTIONS`)
 
@@ -154,7 +167,7 @@ without auto-publish on a **public** version leaves the caller's *public edit mo
   ```
   GET  /api/v1/csrf                               x-csrf-token: fetch → token
   POST /api/v1/multiActions/<pkg>:<id>/executions {"parameterValues":[
-         {"parameterId":"TargetVersion","value":{"memberIds":["public.Plan"],"hierarchyId":null}}]}
+         {"parameterId":"TargetVersion","value":{"memberIds":["<TARGET_VERSION>"],"hierarchyId":null}}]}
        → 202 {"executionId","links":[{rel:"status",href}]}
   GET  /api/v1/multiActions/<pkg>:<id>/executions/<executionId>
        → {"executionId","status":"successful"|"failed"|…,"utcStartDate","executionResult":{"messages":[…]}}
@@ -186,15 +199,16 @@ without auto-publish on a **public** version leaves the caller's *public edit mo
     **`updateDesignTime` resets them**, set locking last.
 - **Facts in/out:** Data Import API (`POST /api/v1/dataimport/models/<m>/factData` → `/jobs/<id>` → `/validate` → `/run` → `/status`;
   mapping column→column, **numbers as strings**) and Data Export (`GET /api/v1/dataexport/providers/sac/<m>/FactDataAggregation?$select=…`).
-  Export calls cost ~1 s each regardless of size — 6 versions × 4 queries ≈ a minute. A round-trip job (SAC → warehouse)
-  needs a per-version fingerprint, delete+insert per version in one transaction, and a three-way equality check
+  Export calls cost about 1 s each on the tested workload (not a size-independent guarantee) — 6 versions × 4 queries
+  ≈ a minute. A round-trip job (SAC → warehouse) needs a per-version fingerprint, a staged load validated for
+  completeness before the delete+insert per version in one transaction, and a three-way equality check
   (SAC aggregation = table = view); what must not enter an additive view: `../datasphere-sac-field-guide/SAC_KNOWLEDGE.md` §12.
 - **Versions** [observed]: list `GET /sap/fpa/services/rest/v1/internal/models/<m>/versions`
   (`id:"public.<Name>"`, `isInPublicEditMode`, `category`, `operations{…}`; other users' private versions are invisible).
   Actions `POST …/models/<m>/version-actions/<action>`: `start-public-edit|save-public-edit|discard-public-edit {versionId}`;
   `copy-to-private {sourceVersionId,description,versionName}` → `private.<id>_<USER>.<name>`;
   `publish-to-new {sourceVersionId:<private>,description,versionName}` → a new `public.<name>` and **consumes the private
-  version**; `publish-to-existing {sourceVersionId,targetVersionId}`; `publish-dry-run` answers "not implemented"; a public
+  version**; `publish-to-existing {sourceVersionId,targetVersionId}` (**overwrites the target public version** — scratch models only, or with the owner's OK); `publish-dry-run` answers "not implemented"; a public
   version can never be published "to new".
 - **Version deletion** has no API we found; it is a version-management dialog in a planning-enabled story in view mode
   (`SAC_BROWSER_AUTOMATION.md` §8). The version dimension is read-only in the modeller.
@@ -220,11 +234,15 @@ without auto-publish on a **public** version leaves the caller's *public edit mo
   Cell entry in the UI: single click selects, double click opens the editor, Enter commits; the change sits in the public version's
   edit mode until "publish data" or an auto-publishing data action.
 - **Not working from script [observed]:** `Table.getComments().addComment/getAllComments` (script error, nothing stored);
-  `Application.sendNotification` returns `false`; `Table.onResultChanged` and page `onInitialization` are too early to evaluate table
-  data — use a timer. Read a lock state with `Table.getPlanning().getDataLocking().getState({…a valid cell of the table…})`
+  `Application.sendNotification` returns `false`; `Table.onResultChanged` (its first firing) and page `onInitialization` can come before table
+  data is usable. One readiness pattern: evaluate in `onResultChanged` and guard on a non-empty `getResultSet()`
+  (wait for the next tick otherwise; results can also exist *before* the handler is registered, so check once in
+  `onActive`/`onInitialization` too, `../datasphere-sac-field-guide/SAC_SCRIPTING.md`, "The filter contract", *Timing*). A timer is no
+  substitute for reading data: its `onTimeout` cannot reach any widget (`SAC_SCRIPTING.md` §2.1); use it only for
+  app-level actions such as `Application.refreshData()`. Read a lock state with `Table.getPlanning().getDataLocking().getState({…a valid cell of the table…})`
   (otherwise "selection contains an invalid cell") and compare with `DataLockingState.Locked`.
 - Script dialect limits (single-argument `numberToString`, event-wide `var`, array literals): `../datasphere-sac-field-guide/SAC_SCRIPTING.md` §1.
   `getResultSet()` returns only booked cells (`rs[i]["Plant"].id/.description`, `rs[i]["@MeasureDimension"].id/.rawValue`).
-- **Run time of data actions** is a fixed 1.5–2 s per step and per action — `../datasphere-sac-field-guide/SAC_KNOWLEDGE.md` §12.
+- **Run time of data actions**: a measured overhead of roughly 1.5–2 s per step and per action on the tested workload (not guaranteed to be size-independent) — `../datasphere-sac-field-guide/SAC_KNOWLEDGE.md` §12.
 - Registering a custom widget JSON through the UI dialog can be automated by setting the file input from a `DataTransfer`
   (no local file path needed); a manifest with URLs needs no zip.

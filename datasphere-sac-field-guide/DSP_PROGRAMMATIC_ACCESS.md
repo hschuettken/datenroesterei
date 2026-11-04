@@ -520,7 +520,8 @@ easily misdiagnosed outage.
    "cron":"38 */1 * * *","userType":"BUSINESS","uiVariant":"FORM"}
   ```
 
-  **Cron is UTC.** Read back with `GET /dwaas-core/tf/<SPACE>/schedules?applicationId=TASK_CHAINS`
+  This creates a recurring run under the owner's consent: own chains only, on a non-production
+  space first. **Cron is UTC.** Read back with `GET /dwaas-core/tf/<SPACE>/schedules?applicationId=TASK_CHAINS`
   (`nextRun`).
 - **Opening the chain in the editor by URL:** changing `location.hash` alone does not load it; use
   `window.location.replace(<origin>/<ui-path>/index.html?ag=<marker>&z=<ts>#/databuilder&/db/<SPACE>/<CHAIN>)`.
@@ -787,12 +788,16 @@ driving the UI is the remaining path. Three things are worth knowing before star
   answers `DEPLOYMENT_NOT_CHANGED` and completes the follow-up steps (folder, mirror). Pinned tab
   ids die as soon as the human closes a tab.
 - **Deploy chains: sequential, with a hard stop.** In a shell loop `… | tail` swallows the exit
-  code; use `|| { echo STOP; exit 1; }`. Retry on `502 Bad Gateway` / `ConnectError` (short CDP
+  code (a pipeline returns the status of its last command). Use `set -o pipefail` (bash) and
+  check `${PIPESTATUS[0]}`, or avoid the pipe (write to a file, then `tail` the file), and stop
+  with `|| { echo STOP; exit 1; }`. Retry on `502 Bad Gateway` / `ConnectError` (short CDP
   drops happen; progress is kept, resume from the first object that is not deployed). A deploy of
   one view took 1.5–2.5 minutes on a busy tenant.
 - **URL building:** put the space name into a deploy URL **without quotes** — a `json.dumps` inside
   the URL produced `403`.
-- **Deleting in the repository-explorer list:** fast multi-select clicks are swallowed (only the
+- **Deleting in the repository-explorer list** (irreversible; only objects with your own scratch
+  prefix, after an export/backup of the definition and a dependency/impact check, and with a human
+  confirming the object list): fast multi-select clicks are swallowed (only the
   first counts) — select **one object at a time** and verify the selected count. The delete button
   opens its dialog only on the **second** click; read the confirmation ("You have selected N
   objects") before confirming. The dialog buttons are named `__mbox-btn-<n>` with an increasing

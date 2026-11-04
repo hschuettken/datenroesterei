@@ -407,7 +407,7 @@ DATA() = CARRYFORWARD([d/FLOW], "OPENING", "ENDING", "OPENING" + "CHANGE" + "OTH
   `DAYSINMONTH/DAYSINYEAR` for proration:
   `RESULTLOOKUP() * DAY([d/Date]) / DAYSINMONTH([d/Date])`.
 - `DATERATIO(start, end, period)` — overlap fraction of a period;
-  `DATEDIFF(d1, d2, gran, CalendarDiff|Floor|Ceiling)`.
+  `DATEDIFF(d1, d2, gran, CalendarDiff|Floor|Ceiling)` (argument direction as used in the cut-over example below: field observation, unverified on the current release).
 
 ### 5.13 AGGREGATE_DIMENSIONS / AGGREGATE_WRITETO
 ```
@@ -641,7 +641,7 @@ Request and response shapes and the other parameter traps:
    is reported (third-party blog) to **give wrong results for allocations/distributions** —
    [hypothesis] until you have tested it.
 
-### 8.1 Limits (SAP Help 2026.15) [documented]
+### 8.1 Limits (SAP Help 2026.15) [documented; field observation, not re-verified against the current release]
 
 | Area | Limit |
 |---|---|
@@ -829,10 +829,13 @@ depend on a specific customer setup.
 - **The story designer and the data-action editor cache the definition from the moment they were
   opened.** After any change made outside the editor, reload the tab — and be aware that a save
   from the stale tab **overwrites** the outside change.
-- **Two table features that get declared "impossible" and are not.** A **threshold** is measure
+- **Table features that get declared "impossible" and are not** (two here, plus suppression below). A **threshold** is measure
   + ranges + *filter*: the filter block of the dialog is pre-filled with the coordinates of the
   clicked cell, and each line is a multi-select over the members of that axis — so a traffic
-  light can be limited to individual column members (e.g. only the two deviation columns). And
+  light can be limited to individual column members (e.g. only the two deviation columns). In a story
+  written through the API the widget must also apply it: its threshold binding's `selectedDimensions` has
+  to equal the filter dimensions, otherwise nothing is coloured
+  (`../agent-operated-sap/SAC_THRESHOLDS_TRAFFIC_LIGHTS.md` §2). And
   **number scaling exists** — Format panel, all the way down under *Number format*: scaling
   (thousand / million / auto), scaling format, decimals; its scope is a *region* (data area,
   header area, table), not a row, so a per-row scaling à la BEx cell scaling has no counterpart.
@@ -852,7 +855,7 @@ depend on a specific customer setup.
 - **Running a data action without auto-publish on a *public* version starts your public edit
   mode** (the version shows `isInPublicEditMode:true`, undo steps `START_PUBLIC_EDIT` and
   `PLANNINGSEQUENCE_EXECUTION`) and leaves it open. Test on private versions or publish
-  deliberately. ⚠️ [observed]
+  deliberately — and note that auto-publish publishes **all** unpublished changes of the target version. ⚠️ [observed]
 - **Data actions are not blocked by data locks** (locks constrain manual entry); multi-action
   `DATA_LOCK` steps set them. [observed]
 - **A measure with exception aggregation `AVG` made every InA query on the model fail** (error
@@ -862,12 +865,12 @@ depend on a specific customer setup.
   HTTP 500. [observed]
 - **Data locking via model update:** a model design-time update resets the locking driver
   dimensions — set locking last. [observed]
-- **Fixed run time:** roughly 1.5–2 s per step and per action regardless of data size. Merging
+- **Run time overhead:** roughly 1.5–2 s per step and per action on the tested workload (not verified to be size-independent). Merging
   several script steps into one script (two actions: 7.4 s instead of ≈12 s) is the cheap
   optimisation; keep the cross-model step that switches models. [observed]
 - **Prices and other non-additive measures** (unit prices, unit costs), and helper/sum accounts,
   must not be exported into an additive warehouse view. A feedback job to a warehouse should
-  fingerprint per version, replace per version in one transaction, and reconcile SAC aggregation
+  fingerprint per version, stage and validate completeness before replacing per version in one transaction (abort on unexpected emptiness), and reconcile SAC aggregation
   = table = view. [observed] Required dimensions plus a calculated average price are the
   documented way to avoid summing prices; materialise a two-driver product (quantity × price) at
   leaf level. [synthesis]
@@ -944,19 +947,24 @@ nine-figure amount, with no error and a successful run status.
 **Assumptions about advanced formulas that were wrong** — all [observed], by running the data
 action on a hand-counted slice:
 
-1. **`DATA()` does not clear its target scope.** Start the script with `DELETE()` (scope = the
-   `MEMBERSET`) to make runs idempotent.
+1. **`DATA()` does not clear its target scope.** A script that means "replace" needs a `DELETE()`, but
+   **never as a blanket first line**: an incomplete `MEMBERSET` or an empty/partial source erases valid target
+   data. Rules: (a) state the target scope explicitly (the same `MEMBERSET` the writes use, every dimension
+   constrained); (b) check source completeness before the delete (rows exist for every member in scope;
+   abort otherwise, e.g. in a preceding validation step); (c) run on a private copy of the version first
+   (a public version is changed for real); (d) reconcile source and target totals afterwards.
 2. **`DATA([d/Dim]="X") = RESULTLOOKUP(...)` without a `MEMBERSET` on `Dim`** loses the other
    coordinates in the lookup (it returns the sum). Put it in its own step with a `MEMBERSET`.
 3. **Version parameters work** in `RESULTLOOKUP([d/Version] = %P%)` and as the source version of
    a cross-model copy (`sourceContext.Version.memberId = {paramRef}`). Parameter level `LEAF`; a
    cross-model parameter carries the source model's `cubeId`.
 4. **Dynamic cut-over:** `IF DATEDIFF([d/Date], [d/Version].[p/CUTOVER], "MONTH") >= 0` (cut-over
-   minus date). `[d/Date].[p/CALMONTH] <= …` → `INVALID_TYPE_COMPARISON`; **there is no
-   `TODAY()`.** `[d/Version].[p/DATE_FROM] TO [d/Version].[p/DATE_TO]` separates the period from
+   minus date). `[d/Date].[p/CALMONTH] <= …` → `INVALID_TYPE_COMPARISON`; **there was no
+   `TODAY()`** [field observation, unverified on the current release — §5.12 lists the function]. `[d/Version].[p/DATE_FROM] TO [d/Version].[p/DATE_TO]` separates the period from
    the script. `PREVIOUS(12)`, `PREVIOUS(12,"MONTH")`, `PREVIOUS(1,"YEAR",[d/Date])` are valid.
 5. **Cross-model copy `completionMode:"MANUAL"`** fails (`E0302013`) when the source has a member
-   the target lacks — use `IGNORE` (§4.2).
+   the target lacks. Keep the failure as the default; map the members or fix the target master data. `IGNORE`
+   silently drops those source rows — only with an approved exclusion list and a reconciliation (§4.2).
 6. **`FIND()` over version attributes** (cut-over read from the version) works in forecast
    layouts and calculations, **not in restricted measures**. No script API for a "custom current
    date" was found; the workable pattern is a calculation input control holding the start year,
@@ -1179,9 +1187,10 @@ the only combination where a node selection resolves to its leaves *and* an empt
 - Scope every dimension you can in the MEMBERSET. An unconstrained dimension means "all leaves",
   and the base scope is the full cartesian product (§5.0). Check the **Estimated Function Scope**
   by hovering `DATA` / `RESULTLOOKUP` after validation.
-- Prefer `DELETE()` + write over relying on unbooked semantics when you mean "replace" — the
-  stale-target trap in §9 is the most common correctness bug in copy logic.
-- If the step needs the previous iteration's result, use `FOREACH`; otherwise don't (§8.2).
+- Prefer a **scoped** `DELETE()` + write over relying on unbooked semantics when you mean "replace" — the
+  stale-target trap (see the prefill note under "Advanced formulas") is the most common correctness bug in copy logic. Apply the safeguards listed under "Assumptions about advanced formulas that were wrong", item 1
+  (explicit scope, source-completeness check, private copy, reconciliation).
+- If the step needs the previous iteration's result, use `FOREACH`; otherwise don't (§5.9).
 
 **A worked prefill, the shape most planning implementations need** — target date range driven by
 version properties, actual/forecast split by a parameter:

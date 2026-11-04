@@ -131,9 +131,11 @@ window.__rects = text => window.__deepAll(el => el.children.length === 0 && el.t
   has zero- and null-suppression.
 - **Tiles:** the "Model" tile in the modeller opens its dialog only when the inner `role=button`
   element (`sapMGT`) is clicked; label/wrapper clicks do nothing.
-- **Do not trust a "can't do" you wrote down after a quick look.** Three table features (threshold
+- **Do not trust a "can't do" you wrote down after a quick look.** Table features (threshold
   limited to column members, number scaling, empty-row suppression) were once declared impossible
   and all exist — `../datasphere-sac-field-guide/SAC_KNOWLEDGE.md` §12. Read the whole dialog before saying no.
+  (In a story written through the API a member-limited threshold also needs the widget's
+  `selectedDimensions` to match, `SAC_THRESHOLDS_TRAFFIC_LIGHTS.md` §2.)
 
 ## 6. The popup blocker, and re-connecting live connections
 
@@ -167,10 +169,12 @@ ask the operator. Don't try to automate someone's login.
   **in the browser**: with millions of rows the tab freezes and no row arrives. Create an **empty
   model** with public dimensions first, then run a **server-side import job** with explicit column
   mapping (key display on, measures Decimal).
-- **Rebuilding a Datasphere analytic model breaks the stories on it.** The CLI has no working
-  `update`; a rebuild is delete + create, so the object id changes and every story loses its binding:
-  the crosstab then renders only axis headers, no rows, **no error**. ⚠️ Finish the model before building
-  the story, and expect to redo bindings after each rebuild.
+- **Never rebuild a Datasphere analytic model by delete + create.** The object id changes and
+  every story on it loses its binding: the crosstab then renders only axis headers, no rows,
+  **no error**. Change an existing model with `datasphere objects analytic-models update
+  --technical-name <MODEL>` (without the flag `update` looks broken;
+  `../datasphere-sac-field-guide/DSP_PROGRAMMATIC_ACCESS.md` §1.2). If a model was re-created anyway,
+  redo the story bindings. ⚠️ Still finish the model before building the story.
 - A crosstab with only one of several typed measure columns **drops rows silently** (rows that fill
   a different measure column — ratio, quantity — vanish and the variance columns show `0.00`). Put
   all measures that the model fills into the table.
@@ -183,13 +187,16 @@ ask the operator. Don't try to automate someone's login.
 
 ## 8. Deleting objects through the UI
 
-Some object types (data actions) have no API delete and no recycle bin. Recipe that worked: avoid
+Some object types (data actions) have no API delete and no recycle bin, so this is **irreversible**.
+Before you start: export or copy the definition as a verified backup, note the exact object identity
+(name and generated id), check what depends on it (multi actions, schedules, stories), work on a
+scratch object first, and get **explicit human confirmation** of the object to be deleted. Recipe that worked: avoid
 the direct `#/dataaction&/da/…` route (the editor opens nameless and can hang); in a hung tab open a
 fresh one, load `#/home`; left nav → *Data Actions* → breadcrumb folder → file list → row checkbox (read
 its generated id from the row's UI5 id) → toolbar delete → **read the object name in the confirmation
 dialog** before confirming → recompute row indices after each delete. A right-click context menu
 cannot be driven with synthetic events. Stories can be moved to the recycle bin through
-`contentlib stageDeleteList`. A deleted *version* of a model needs the version-management dialog of a
+`contentlib stageDeleteList` (recoverable, but confirm the exact id list with a human first). A deleted *version* of a model needs the version-management dialog of a
 planning-enabled story in view mode, with "only used versions" switched off.
 
 ## 9. Discovering write verbs by interception
@@ -197,11 +204,21 @@ planning-enabled story in view mode, with "only used versions" switched off.
 When the UI can do something the API reference does not list, record what the UI sends:
 
 1. In your own tab, install a `fetch` + `XMLHttpRequest` wrapper that appends
-   `{url, method, body, status, response}` to `window.__cap`.
-2. Perform the action once by hand (or by trusted input).
-3. Read `window.__cap`, strip session values, keep the body as a template.
+   `{url, method, body, status}` to `window.__cap`, **only for the endpoint you are studying**.
+   Redact inside the browser, before anything is stored: drop `Authorization` and cookie headers,
+   CSRF tokens and any field that is not part of the shape you need; keep response fields only
+   if required, never whole bodies.
+2. Perform the action once by hand (or by trusted input), on a scratch object.
+3. Read the already-redacted `window.__cap` entry and keep the body as a template. The raw
+   traffic never needs to reach the agent's output or logs.
 4. Replay headless (`SAC_HEADLESS_ACCESS.md` §2). **One recorded call per verb was enough** for
    story creation, model and dimension creation, and data-action calls.
+
+> ⚠️ **Unreleased internals, unsupported.** Recorded UI calls and the service registry below are
+> internal interfaces: they may change or break with any release, carry no SAP support or
+> compatibility promise, and may conflict with your licence/contract terms (check them). The
+> supported alternative is the documented REST/OData and CLI surface; use interception only to
+> learn a shape, and replay on a non-production tenant first.
 
 The front end also contains a **service registry**: the main JS bundle carries a
 `JSON.parse('{…}')` literal listing every REST path (hundreds) as `{packageId, objectName, serviceName,

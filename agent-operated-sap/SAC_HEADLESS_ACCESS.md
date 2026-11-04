@@ -29,8 +29,7 @@ authorization-code token works, and its refresh token removes the browser from t
 handshake): `../datasphere-sac-field-guide/SAC_APIS.md` §1.1. The recipe:
 
 1. **Create the client** (Administration → App Integration): purpose *Interactive Usage*, grant
-   *Authorization Code*, a redirect URI that nothing listens on (`http://localhost:8080` is
-   fine — you only need to read the `?code=` off the address bar). Refresh-token lifetime is set
+   *Authorization Code*, a redirect URI that nothing listens on (an unused local port you control, e.g. `http://localhost:8080` as a placeholder — you only need to read the `?code=` off the address bar; on a shared host any local listener on that port would receive the single-use code, so use PKCE (`code_challenge`) as in `../datasphere-sac-field-guide/DSP_PROGRAMMATIC_ACCESS.md` §1.1). Refresh-token lifetime is set
    in the same dialog (default 720 h; a longer value, up to a documented maximum, is possible —
    the lifetime is what decides how often a human has to be involved).
 2. **Fetch the code once:** open `<authorize_endpoint>?response_type=code&client_id=<id>` in a
@@ -89,11 +88,11 @@ allowed), take the cookies from a tab the operator is already logged into. **[ob
 
 1. Open a raw WebSocket to a *page* target of the remote-debugging port (host-match the tenant;
    never touch other tabs) and call `Network.getAllCookies`; filter by cookie domain. Do **not**
-   use `Network.getCookies {urls}` — it drops path-scoped cookies. The session on our tenants was
+   use `Network.getCookies {urls}` — it drops path-scoped cookies. The session on the tenants tested was
    `JSESSIONID` + `__VCAP_ID__` + `__VCAP_ID_META__`, all HttpOnly (so JavaScript in the page could
    never have given them to you).
 2. Store the jar with mode `600`.
-3. Fetch the CSRF token as in §2.5 and POST to the **bare service URL**. (On some tenants a
+3. Fetch the CSRF token as in §2, step 5 and POST to the **bare service URL**. (On some tenants a
    `?tenant=<guid>` parameter is mandatory, see `../datasphere-sac-field-guide/SAC_APIS.md` §6; on others it is not needed.)
 4. **A dead session is `200 text/html`** (a login stub; `../datasphere-sac-field-guide/SAC_APIS.md` §6). Always check the body
    parses as JSON; raise a dedicated `SessionExpired`.
@@ -102,7 +101,7 @@ allowed), take the cookies from a tab the operator is already logged into. **[ob
 
 Client-side gotchas that cost hours:
 
-- **IPv6/DNS64.** A dev box that resolves `64:ff9b::/96` AAAA records which are black-holed makes
+- **IPv6/DNS64.** A host with a DNS64 resolver whose synthesised AAAA records are black-holed makes
   Python `requests` hang one connect-timeout per address while `curl` works. Force IPv4 in the
   client.
 - **Nameless cookies** (`name=""`, path-scoped junk the page sets) must **not** be replayed — the
@@ -121,14 +120,14 @@ All `POST /sap/fpa/services/rest/epm/<service>` with `{action, data}`:
 | Typed, server-side | add `resourceTypes:"PLANNINGSEQUENCE;MULTIACTIONS"` inside `searchCriteria` — **one string, `;`-separated**. ⚠️ A comma list is silently ignored (you get everything); an array is rejected with `INVALID_INPUT` |
 | Metadata in bulk | `contentlib getResources {resourceIds:[≤200]}` — a batch containing a system folder (public / users / input-schedule roots) answers `ILLEGAL_OPERATION`; bisect to find it |
 | Folder walk | `contentlib getSubNodes {resourceId:"ROOT"|<folder>}` (one call per folder) |
-| Object-manager listing | `objectmgr listObjects {p1:"<TYPE>",p2:true,p3:{isLocal:false},p4:false}` — exists, but returns **fewer** objects than the search (roughly 3/4 here: only objects with a direct right). Use the search for an inventory |
+| Object-manager listing | `objectmgr listObjects {p1:"<TYPE>",p2:true,p3:{isLocal:false},p4:false}` — exists, but returns **fewer** objects than the search (only objects with a direct right). Use the search for an inventory |
 
 Unknown *top-level* keys in `searchCriteria`'s envelope are rejected (`Invalid input parameter`),
 unknown *inner* keys are silently ignored. A folder has no `objectId`, and `getContent` on a folder
 is `500 ILLEGAL_OPERATION`.
 
 Bulk pulls: 1 request/s, sequential, resumable, stratified sampling when you only need a
-representative corpus. A few hundred stories (hundreds of MB) took about half an hour.
+representative corpus. Budget the time: a bulk pull of many stories runs for a long time at that rate.
 `readObject` and `getContent` return the same payload (+~2 KB resource metadata for
 `getContent`) — one of them is enough.
 
@@ -176,7 +175,7 @@ helpers, a CLI) is enough. The guard rails that mattered:
   (`<scratch-prefix>_…`) unless an explicit override flag is given. Copy first, experiment on the copy.
 - **Rate limit.** A `min_interval` between calls (0.2–1 s). Export-style endpoints take ~1 s per
   call regardless.
-- **One session object.** Reuse it for CSRF + cookies + bearer (§2.5). Refresh CSRF once on `403`.
+- **One session object.** Reuse it for CSRF + cookies + bearer (§2, step 5). Refresh CSRF once on `403`.
 - **Redact on the way out.** Never print tokens or the cookie jar; story JSON can contain
   credentials too (`SAC_STORY_FORMAT.md` §1).
 - **Always back up before a write:** `getContent` → file, then write, then read back and diff.

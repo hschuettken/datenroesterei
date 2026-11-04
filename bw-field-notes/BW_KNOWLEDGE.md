@@ -637,10 +637,9 @@ and actively blocked by a security patch — ODP over OData stays permitted.
 
 **Field observation.** The transformation is active, every rule is correct in isolation — and the
 target still shows accounts, units and quantities from different rule groups mixed together.
-Example from a 1:4 build (detail A, detail B, total A, total B; two units of measure): the
-detail-A accounts were missing entirely, the total-A account carried unit B, the total-B account
-carried the quantity of A, and one record with neither account nor unit carried the B total.
-After regenerating the transformation (`RSDG_TRFN_ACTIVATE` with the transformation ID) and a
+Example from a build with several target slices and two units of measure: some accounts were missing
+entirely, others carried the wrong unit or the quantity of another slice, and one record with neither
+account nor unit carried a total. After regenerating the transformation (`RSDG_TRFN_ACTIVATE` with the transformation ID) and a
 full reload, everything matched per unit.
 
 **Probable cause** (not proven): the generated runtime program no longer matched the definition —
@@ -656,11 +655,18 @@ Rules of thumb:
 
 ## 27. Creating BW objects through the API instead of writing tables (BW 7.5, verified on one system)
 
+> ⚠️ **Unreleased internals — unsupported, may break, check your contract.** The classes and methods
+> below are not released APIs (some are non-public). They can change or disappear with any support
+> package, SAP gives no support for calling them, and your licence/support contract may restrict it.
+> Supported alternatives: the released BW/4HANA APIs and ABAP RAP/CDS interfaces where they exist, the
+> standard RSA1/RSPC dialogs and transports, and the SAP-delivered mass-maintenance tools. Use this
+> section only in a development system, on copies, and verify every result by reading it back.
+
 Rule of thumb: **never write to system tables** — function modules / SAP classes only,
 standard dialogs allowed. Read-only SELECTs on metadata (`RSKSFIELDNEW`, `RSPCVARIANT`,
 `RSBKDTP`, `RSTRAN`, `RSPROCESSTYPES` ...) are fine. Fetch signatures first from `SEOSUBCODF` /
 `FUPARAREF` / `DD03L`. Call methods **dynamically** (`CALL METHOD ('<CLASS>')=>('<METHOD>')`): the
-report then activates even when a method is non-public; errors surface only at runtime, in the log.
+report then activates even when a method is non-public (which is exactly why this is unsupported); errors surface only at runtime, in the log.
 
 | Object | API | Outcome |
 |---|---|---|
@@ -670,14 +676,14 @@ report then activates even when a method is non-public; errors surface only at r
 | InfoSource 7.x (TRCS) | `CL_RSKS_TRCS=>FACTORY( i_structure i_s_head(RSKSNEW) i_s_head_txt(RSKSNEWT) i_t_field(RSKS_T_FIELDS = RSKSFIELDNEW) )`, then `IF_RSO_TLOGO_MAINTAIN~CHECK / SAVE(i_with_cto) / ACTIVATE` | create + save work; **activation via API returned subrc 4** -> activate by hand in RSA1 (worked cleanly). Field technique: copy the row with the same `IOBJNM` from an existing InfoSource (`RSKSFIELDNEW`), else `DDIF_FIELDINFO_GET` (parameter `LFIELDNAME` is **typed `DFIES-LFIELDNAME`**, `TABNAME` is `DDOBJNAME`). Pattern: `FIELDNM` = `/BIC/<IOBJ>` (or without the leading 0), `DTELNM` = `/BIC/OI...` / `/BI0/OI...`, `TYPE` CHA/KYF/TIM/DPA/UNI, header `AGGREGATION = 'N'`. Namespaced InfoObjects get a field name in the form `/B<nnn>/S_<IOBJ>`. |
 | Transformation | `CL_RSTRAN_TRFN=>FACTORY( i_s_source i_s_target(RSTRAN_S_TLOGO: TLOGO/OBJNM) i_new = X i_with_proposal = X )` + `IF_RSO_TLOGO_MAINTAIN~...` | 1:1 with rule proposal, active. **The proposal sets key figures to MOV (overwrite)** — silent failure, check summation by hand. `RSTRAN_API_CREATE` also exists (I_S_SOURCE / I_S_TARGET / I_T_POSIT_MAP / I_AS_EXPERT / I_WITH_ACTIVATE). |
 | End routine via API | `CREATE_END_ROUTINE( i_amdp )`, `GET_END_ROUTINE` -> `CL_RSTRAN_STEP_ROUT->STORE_ROUTINE( i_t_source = RSTRAN_T_ABAPSOURCE, lines CHAR 72 )` | check failed with subrc 8 (cause unknown) -> insert end routines by hand (about 25 lines). |
-| DTP | `CL_RSBK_DTP=>CREATE_FROM_TLOGO_LIST( i_t_tlogo i_dtptype )`, `COPY_DTP`, setters `SET_UPDMODE / SET_TH_RANGE / SET_TRAN_COL / SET_MAXSIZE ...`, `CHECK / SAVE / ACTIVATE` | not used. **Existing DTPs cannot be re-pointed to a new transformation path** -> create new DTPs in RSA1, delete the old ones, update the IDs in the chains. |
+| DTP | `CL_RSBK_DTP=>CREATE_FROM_TLOGO_LIST( i_t_tlogo i_dtptype )`, `COPY_DTP`, setters `SET_UPDMODE / SET_TH_RANGE / SET_TRAN_COL / SET_MAXSIZE ...`, `CHECK / SAVE / ACTIVATE` | not used. **Existing DTPs cannot be re-pointed to a new transformation path** -> create new DTPs in RSA1, update the IDs in the chains, and remove the old DTPs only after the new chain has run and been verified (identify each old DTP by ID and check where it is used first; development system, transport-tracked). |
 
 Process type codes: TRIGGER, DTP_LOAD, LOADING (InfoPackage), ADSOACT, ADSODEL, DROPCUBE,
 ATTRIBCHAN, AND/OR, CHAIN, ABAP.
 
 ## 28. Reading a DTP definition: `RSBKCMD-TPL_INSTANCE` is an EXPORT data buffer
 
-*Field observation, not documented.* Header `FF06...`, command `COMPRESS`; unpack with
+*Field observation, not documented — unreleased internals, unsupported, may break with any support package; supported alternative: read the DTP definition through the RSA1 display or released metadata APIs.* Header `FF06...`, command `COMPRESS`; unpack with
 `CL_ABAP_EXPIMP_UTILITIES=>DBUF_IMPORT_CREATE_DATA( dbuf ) -> PARTAB` (RETURNING `TAB_CPAR`,
 NAME / DREF). The `INSTANCES` part is a command table (START, LOOP_DP, X_ADSO / X_DATASTORE,
 FILTER, ERROR_FILTER, TRFN [one per transformation in the path], U_ADSO, ENDLOOP_DP, END); field
@@ -709,8 +715,8 @@ DTP filter returns nothing and looks like "no filter" — silent failure.
   nothing) -> create them directly with `ADD_PROCESS` while building the chain.
 - Chain check RSPC 097 "process variant &1 &2 does not exist in version A" on AND processes that
   only come into existence during the build: disappears once the chain is activated.
-- Limit parallelism: on the system in question, **at most 3 parallel branches** were tolerated
-  (a limit of that system, not documented by SAP); 14 branches straight off the start gave 14 check
+- Limit parallelism: a system tolerates only a small number of parallel branches (3 on one system;
+  a limit of that system, not documented by SAP); many branches straight off the start gave check
   conflicts. Build lanes (serial within a lane), AND only at real dependencies.
 
 ## 30. Clipboard transport truncates long lines
@@ -726,7 +732,7 @@ Base64 payload on the sender side instead of shipping the raw value. Related: §
 
 A self-loop with overwrite writes into the **inbound** table (`/BIC/A<aDSO>1`); SQL on the active
 table (`...2`) shows the result only after activation. Before any troubleshooting, `COUNT(*)` the
-inbound table. When reloading a self-loop, delete the old request, reload, activate. Debugging
+inbound table. When reloading a self-loop, the old request has to go before the reload. **Deletion is destructive:** do it in a development or test system, identify the exact request ID (check that it is the one the self-loop wrote, and that no other DTP or downstream request depends on it), and prove on a copy of the aDSO that the data can be restored by reload before you delete anything in a system that matters. Then reload and activate. Debugging
 without a debugger: write lines to `MONITOR` (message `00` / `001`, `msgv1`-`msgv4` up to 50
 characters each) — they appear in the DTP monitor. Compare §5 and §6a.
 

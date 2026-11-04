@@ -50,9 +50,9 @@ A story threshold lives in `story.data.thresholds.story[<datasetId>][<accountId>
    "FormulaExceptionManager": { "CType":"FormulaExceptions", "ActiveStatusModelExceptions":[],
      "FormulaExceptions":[ { "CType":"FormulaException",
                              "KeyRef":{ "GroupName":"formulaException", "ObjectName":"<thresholdId>" } } ],
-     "FormulaResultVisible": true }
+     "FormulaResultVisible": true }   // true in generated charts; existing tables carried false and coloured too
    ```
-   Thresholds then go to Datasphere as InA `Exceptions[…Threshold…]` in the data request (with
+   The `FormulaExceptions` list is what matters. Thresholds then go to Datasphere as InA `Exceptions[…Threshold…]` in the data request (with
    `EvaluateOn` = the filter dimension for scoped ones).
 
 ### `selectedDimensions` decides *which* story thresholds a widget applies **[observed]**
@@ -65,15 +65,17 @@ list comparison; the SAC bundle function is `_isThresholdSelected`). Consequence
 - A filter-less threshold colours **all** cells of that measure — as soon as the client builds the query
   itself (editor reload, UI save), not only the columns you meant.
 - To restrict a threshold to some columns: give the threshold the filter
-  (`COL = <member key>`, one threshold per member or a multi-member filter) **and** set
+  (`COL = <member key>`, one threshold per member; a multi-member filter is **untested** with `selectedDimensions`) **and** set
   `selectedDimensions` to `["[{\"datasetId\":DS},{\"dimensionId\":\"COL\"}]"]` on the widget.
   ⚠️ **A bare dimension name (`"COL"`) did not work — it must be the entity-id string.**
-- Different bands per column set on the *same* measure are possible this way (several story thresholds
-  for one measure, each with a different filter). The earlier statement "one threshold set per measure
+- Several story thresholds for one measure, each with its own filter, are expected to work the same way
+  **[inferred]**; this was tested only with identical bands per column (≥0 green / <0 red), not with different
+  ranges per column set. The earlier statement "one threshold set per measure
   story-wide, further ones are ignored" is true for filter-less thresholds only.
-- Direction/band can differ **per column** but never **per row**: a threshold carries one range list,
-  and a "good direction" that varies by row (cost vs revenue, negative-signed cost lines) cannot be
-  expressed. Values that round to zero but carry a sign (`-0,0`) fall into the negative band.
+- A threshold carries one range list, and its filter scopes it by column member as above. A "good
+  direction" that varies **by row** (cost vs revenue, negative-signed cost lines) was not expressible in
+  our tests; whether a row-member filter combined with `selectedDimensions` would do it was not tried
+  **[untested]**. Values that round to zero but carry a sign (`-0,0`) fall into the negative band.
 
 How this was misread, in order — useful as a checklist of *wrong but plausible* diagnoses:
 
@@ -89,7 +91,7 @@ How this was misread, in order — useful as a checklist of *wrong but plausible
 
 Observed **[observed]**, in this order:
 
-1. *"Scripts disable thresholds."* — incomplete. Measured by bisecting 17 throw-away stories: **even a
+1. *"Scripts disable thresholds."* — incomplete. Measured by bisecting throw-away stories: **even a
    single global script variable with no event code** makes the *first* data request of a story go out
    **without** `Exceptions/Threshold`; a second request carries them. Raw measure or calculation, start
    page or reached by click, every script building block behaved the same. Cause **[hypothesis, read from
@@ -105,12 +107,14 @@ Observed **[observed]**, in this order:
 3. *Negative:* `partialLibraryLoading:false`, `loadInvisibleWidgets`, `uqmRemoteSystemNames` and the
    refresh button did nothing; `supportsBatchQuery:true` makes data stop arriving (asynchronous InA batch hangs).
 4. *Real fix (preferred, also for story without any script):* persist the **active exception references in
-   the saved query model** (§2.3). The generator had copied an *empty* `FormulaExceptionManager` from its
+   the saved query model** (§2, item 3). The generator had copied an *empty* `FormulaExceptionManager` from its
    template; with an empty manager the implicit late binding depends on entry path and timing — also in
    stories with no script, which is why "script ⇒ no traffic lights" was never a necessary condition.
-   After persisting the references (for exactly the chosen story thresholds, per widget), 90/90 measure
-   bindings rendered coloured directly and after click navigation, cold, no refresh pattern, scripts or
-   not. The refresh pattern is now only a historical workaround.
+   After persisting the references (for exactly the chosen story thresholds, per widget), all tested measure
+   bindings in the generated stories of one build rendered coloured directly and after click navigation, cold, no
+   refresh pattern, scripts or not. For generated stories the refresh pattern is now only a historical
+   workaround; for stories authored in the UI, check the `FormulaExceptionManager` first and fall back to the
+   refresh pattern if it does not help (not tested on UI-authored stories).
 5. *Proof standard:* **capture the request.** A screenshot is ambiguous (the colour might come from the
    second request); the data request must contain actual `Exceptions[]` with `Threshold[]`.
    ⚠️ InA *capability*/result flags (`Exceptions:true`) and Top-N `Threshold` entries are false positives.
@@ -140,13 +144,11 @@ Observed **[observed]**, in this order:
   one command.
 - An editor tab that was loaded before your API write will overwrite it on save. Reload without saving.
 - Derive the column keys from the data, not from labels: dimension keys carry sort prefixes
-  (`0050 …`), labels repeat across column groups (`ACT`, `BUD`, `ACT PY` each appear for period / YTD /
-  full year) — resolve keys with a live InA query and abort when a key does not exist. A threshold filter
+  (`<NNNN> <label>`), and the same label repeats across column groups — resolve keys with a live InA query and abort when a key does not exist. A threshold filter
   naming a column another report also uses will colour that column there too (filters are not
   report-bound).
-- Data-driven rather than hand-set: when the flag "show traffic light" is maintained in the reporting
-  metadata (per report column), derive the thresholds from it by rule (column position → sort order →
-  key prefix), generate one threshold per key, and verify against live keys.
+- Data-driven rather than hand-set: when a per-column flag is maintained in the reporting metadata,
+  derive the thresholds from it by rule, generate one threshold per key, and verify against live keys.
 
 ## 6. Scripts cannot do it
 
@@ -154,7 +156,7 @@ Observed **[observed]**, in this order:
 formatting of tables** (`Table.*` has number-format methods — decimals, scale, display unit, per
 measure — but no threshold/rule/cell-format methods; no `applyConditionalFormat`, `getThreshold`). Script-driven
 traffic lights are only possible as shapes/text with CSS classes next to the table — impractical for
-a 21×10 grid. And introducing a script solely to set formats makes the first-request problem (§3) worse.
+a table of a few hundred cells. And introducing a script solely to set formats makes the first-request problem (§3) worse.
 
 ## 7. Verifying colours
 
