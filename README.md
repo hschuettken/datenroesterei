@@ -116,13 +116,13 @@ non-production tenant first. Full text, in English and German: **[DISCLAIMER.md]
 ## License
 
 - **Documentation** — [CC BY 4.0](LICENSE): reuse and adapt freely, with attribution. §5 of the
-  licence excludes warranties and liability.
+  licence excludes warranties and liability to the extent permitted by applicable law.
 - **ABAP source** — [MIT](abap-table-export/LICENSE).
 - **Python source** — [MIT](sac-hierarchy-api/LICENSE).
 - **Code snippets in `agent-operated-sap/`** — [MIT](agent-operated-sap/LICENSE); the prose there is CC BY 4.0.
 
 The MIT licence provides the software "as is", without warranty of any kind. The
-[disclaimer](DISCLAIMER.md) applies to every file in this repository on top of its licence.
+[disclaimer](DISCLAIMER.md) applies to every file in this repository in addition to its licence; it does not change the licence terms.
 
 SAP, SAP Datasphere, SAP Analytics Cloud, SAP NetWeaver and ABAP are trademarks of SAP SE. This is
 independent work with no affiliation to or endorsement by SAP.

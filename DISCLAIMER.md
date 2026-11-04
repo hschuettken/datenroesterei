@@ -30,9 +30,14 @@ particular purpose and non-infringement.
 - **Independent work.** Written privately. Not on behalf of, endorsed by or reflecting the views of
   any employer, client or SAP SE. All object names, tenants and identifiers are placeholders.
 
-The licences repeat this in their own words — [CC BY 4.0](LICENSE) §5 (*Disclaimer of Warranties
-and Limitation of Liability*) for the documentation and the [MIT licence](sac-hierarchy-api/LICENSE)
-for source code. Where this file and a licence differ, the narrower liability applies.
+Liability that cannot be excluded under applicable law — in particular for intent, gross
+negligence or under mandatory statutory provisions — remains unaffected.
+
+The licences say this in their own words — [CC BY 4.0](LICENSE) §5 (*Disclaimer of Warranties
+and Limitation of Liability*) for the documentation and the MIT licence
+([`sac-hierarchy-api/`](sac-hierarchy-api/LICENSE), [`abap-table-export/`](abap-table-export/LICENSE),
+[`agent-operated-sap/`](agent-operated-sap/LICENSE)) for source code. This file does not change
+the licences; it restates their disclaimers and adds the practical warnings above.
 
 ## Deutsch
 
