@@ -2,7 +2,8 @@
 
 Field notes on creating, modifying, deleting and **filling** parent-child hierarchies on
 SAP Analytics Cloud dimensions without touching the Modeler UI, using the internal FPA REST
-layer (`/sap/fpa/services/rest/…`) with a plain browser session. Companion script:
+layer (`/sap/fpa/services/rest/…`) with a user-context session — a browser session, or an
+authorization-code OAuth token plus refresh token (§2). Companion script:
 [`create_fill_hierarchy.py`](create_fill_hierarchy.py).
 
 This document is written to be **self-contained for an LLM agent**: everything needed to
@@ -37,11 +38,23 @@ There is **no patch API** anywhere in this layer. Every modification is
 read-the-full-definition → modify → write-the-full-definition-back, with an optimistic-lock
 version number.
 
-## 2. Auth: browser session + CSRF handshake
+## 2. Auth: user session + CSRF handshake
 
-No OAuth client is needed. All calls ride on the **session cookie of an authenticated SAC
-browser session** (copy the full `Cookie` header from dev tools, or execute the calls as
-same-origin `fetch` from an authenticated tab).
+The layer needs a **user identity**, which you can bring in two ways:
+
+- **Browser session** — no OAuth client needed. All calls ride on the **session cookie of an
+  authenticated SAC browser session** (copy the full `Cookie` header from dev tools, or execute
+  the calls as same-origin `fetch` from an authenticated tab). The session dies after its idle
+  timeout, and a dead session answers `200 text/html`, not a 401.
+- **Authorization-code OAuth token + refresh token** — an OAuth client (purpose *Interactive
+  Usage*) removes the browser from the request path: the bearer token is turned into a session
+  with one `GET …/epm/contentlib` (`x-csrf-token: fetch`; the cookies and the CSRF token come
+  back in that response), and every following call reuses the same HTTP session. A bare bearer
+  header on a POST is `403`, and a client-credentials token is ignored by this layer. Mechanics
+  and traps: [`SAC_APIS.md` §1.1](../datasphere-sac-field-guide/SAC_APIS.md); operating recipe:
+  [`agent-operated-sap/SAC_HEADLESS_ACCESS.md`](../agent-operated-sap/SAC_HEADLESS_ACCESS.md).
+
+Either way the audit trail is the user. The handshake below shows the browser-session variant.
 
 Before any write, fetch a CSRF token and send it on every subsequent request:
 

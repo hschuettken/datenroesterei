@@ -448,10 +448,21 @@ commercial rounding of a positive number — or simply use `ROUND`.
 
 ## 6. Allocations
 
-Two delivery mechanisms; the data-action step is the strategic one:
-- **Legacy allocations app** ("allocation processes") — being phased out long-term.
-- **Allocation step in a data action** — references a structured (legacy) allocation built on
-  the data action's default model; SAP's stated standard going forward.
+**Legacy allocations are gone.** SAP Help (2026.15): it is no longer possible to create, edit or
+run legacy allocations; existing ones were migrated automatically to data actions. The
+**allocation step in a data action is the only mechanism**, and it is defined inside the data
+action — it does not reference a separate allocation object. [documented] In the stored
+data-action JSON the step is `stepType:"ALLOCATION"` with the whole configuration embedded
+(source / driver / target / reference dimensions, rules, `keepSource`, `overwriteTarget`,
+`iterations`); a tenant with a large number of data actions had **no** separate
+allocation-process objects. [observed] Read the Keep Source / Overwrite Target semantics in §6.2
+against the current Help page "Learn About Allocations in Data Actions". Legacy value-driver
+trees are gone too; only the VDT widget in stories remains, and **a value-driver tree does not
+calculate** — its edges are visual; the logic belongs in calculated accounts/measures or in data
+actions. [documented]
+
+(The "allocation process / allocation step" vocabulary below is the legacy object model; it
+survives as the structure of the step's configuration.)
 
 ### 6.1 Structure
 - An **allocation process** is a container of **allocation steps**; each step fixes its
@@ -507,8 +518,9 @@ Two delivery mechanisms; the data-action step is the strategic one:
 ## 7. Multi Actions — the Orchestration Layer
 
 Multi actions chain **data action steps, version management (publish) steps, predictive
-steps, data locking steps, data import steps, and API steps** across **multiple models and
-multiple versions**, from a single trigger (story/analytic app widget, or Calendar).
+steps, data locking steps, data import steps, PaPM integration, comment management and API
+steps** (§7.2) across **multiple models and multiple versions**, from a single trigger
+(story/analytic app widget, Calendar, or the public API — §7.5).
 
 ### 7.1 Transaction semantics — the contrast that decides everything
 | | Data action | Multi action |
@@ -520,7 +532,7 @@ multiple versions**, from a single trigger (story/analytic app widget, or Calend
 | Version History | one entry for the whole run | one revertible entry **per data action step** |
 | Publish | only at the end | **mid-sequence** publish steps |
 
-### 7.2 The six step types (from SAP Help "Automate a Planning and Predictive Workflow…")
+### 7.2 The eight step types (from SAP Help "Automate a Planning and Predictive Workflow…")
 
 Failure rule for ALL step types, verbatim: *"If there's an error while running a step, the
 following steps won't run. The previous steps will still take effect."* No rollback, no
@@ -551,6 +563,18 @@ compensating actions, **no retry mechanism** — design every step to be safely 
    expects HTTP 202 (in progress) / 200 (success) / 4xx–5xx (error), with optional JSON body
    evaluation (`jobId`, `status` = DONE/FAILED/IN_PROCESS, `message`). This is the hook for
    triggering Datasphere task chains, CPI flows, etc.
+7. **PaPM integration step** and 8. **comment management step** (copy / delete comments) —
+   listed in current Help; no field experience behind either. [documented]
+
+Individual steps of a data action or multi action can be **deactivated** (not validated, not
+run), and running a data action needs an explicit *Execute* right. [documented] The predictive
+step offers three actions — *train and forecast*, *train only*, *apply only* — plus an optional
+prediction interval (min/max version).
+
+In the stored object (`MULTIACTIONS`, `../agent-operated-sap/SAC_PLANNING_OBJECTS_API.md` §3) the
+task types are `DATA_ACTION`, `DATA_IMPORT`, `DATA_LOCK`, `VERSION_PUBLISH`,
+`SMART_PREDICTIVE` and `GENERIC_API`. ⚠️ Every multi action must carry `publicAPIAccess:true`
+to be startable through `/api/v1/multiActions`.
 
 ### 7.3 Decision rule (SAP's documented table)
 - Run a data action repeatedly on the same version, then publish → either works.
@@ -566,6 +590,23 @@ compensating actions, **no retry mechanism** — design every step to be safely 
 - Predictive steps require predictive-scenario permissions (Predictive Content Creator /
   Predictive Admin; BI Admin and Planning Admin inherit Predictive Admin).
 - Predictive steps do not exist in plain data actions.
+
+### 7.5 Starting a multi action from outside — and who can
+
+`POST /api/v1/multiActions/<pkg>:<id>/executions` → `202 {executionId}`; poll
+`GET …/executions/<executionId>` (`status` `successful|failed|…`). Needs the public-API CSRF
+token (`GET /api/v1/csrf` — a different token from the internal layer's), an OAuth token of a
+**user** (authorization code, or SAML bearer), and Execute rights on the object. [observed]
+
+- A client-credentials token has no user and gets `403 …not authorized to Execute Multi
+  Actions`; the client cannot be given rights (it is not a share target).
+- `404` = the object does not exist, `403` = the principal has no ACL entry.
+- The parameter envelope matters: ⚠️ a value without `hierarchyId`, or with `hierarchyName`,
+  **starts** the run and the data-action step then fails. Time members are path arrays.
+
+Request and response shapes and the other parameter traps:
+`../agent-operated-sap/SAC_PLANNING_OBJECTS_API.md` §3; getting the user token headlessly:
+`../agent-operated-sap/SAC_HEADLESS_ACCESS.md` §2 and §6.
 
 ---
 
@@ -591,6 +632,32 @@ compensating actions, **no retry mechanism** — design every step to be safely 
 5. **Leave `CONFIG.GENERATE_UNBOOKED_DATA` OFF** unless you specifically need zero-fill
    semantics — ON materializes the scope cross-join.
 6. In copy steps, **filter out calculated / exception-aggregation accounts** unless needed.
+7. From the Help best-practice page [documented]: delete unused private versions / reset edits;
+   copy only relevant data into private versions; use the recommended planning area plus a read
+   DAC; filter data actions; avoid calculated accounts and exception aggregation as a *source*;
+   bundle several data actions on one version into an **embedded data action** and put that into
+   the multi action; use *skip non-essential validation* where offered.
+8. A "version changes" filter passed to a data-filter parameter speeds up interactive actions but
+   is reported (third-party blog) to **give wrong results for allocations/distributions** —
+   [hypothesis] until you have tested it.
+
+### 8.1 Limits (SAP Help 2026.15) [documented]
+
+| Area | Limit |
+|---|---|
+| Fact rows per model | 2³¹ − 1 (2,147,483,647); an import that would exceed it is rejected |
+| Data-foundation preview | up to 100 million facts; versions in a dropdown ≤ 1,000 |
+| Dimension members | 1,000,000 (a model above that makes the dimension read-only in an analytic model); 100 columns per model; text values 256 characters; one cell 4,998 characters |
+| Measure | integer ±2⁶³; decimal 38 digits total |
+| Member parameter / data-filter parameter | 1,000 members / 100 filters (a data-filter parameter carries story and input-control filters into data and multi actions) |
+| Public-dimension import | 400,000 members per job |
+| Predictive | 1,000 predictive models; 5 entity dimensions |
+| Import job (acquisition) | cell/column limits by source (e.g. SQL/HANA/BW/BigQuery: 100 million cells / 100 columns, or 1 billion / 1,000 columns) — prefer several smaller jobs |
+| Content import/export | 100 MB per file |
+| Script API | a rate limit exists, the number is not documented; exceeding it **does not start the call and leaves no job-monitor entry** ⚠️ |
+
+A "5 million facts per planning version" figure circulates in forum answers; the Help pages on
+planning performance and system sizing do not state it — treat it as unverified.
 
 ---
 
@@ -782,6 +849,41 @@ depend on a specific customer setup.
   proposal without seeing the result data; there is no test-against-the-cube loop. Treat its
   output as a draft and verify it against the numbers yourself.
 
+- **Running a data action without auto-publish on a *public* version starts your public edit
+  mode** (the version shows `isInPublicEditMode:true`, undo steps `START_PUBLIC_EDIT` and
+  `PLANNINGSEQUENCE_EXECUTION`) and leaves it open. Test on private versions or publish
+  deliberately. ⚠️ [observed]
+- **Data actions are not blocked by data locks** (locks constrain manual entry); multi-action
+  `DATA_LOCK` steps set them. [observed]
+- **A measure with exception aggregation `AVG` made every InA query on the model fail** (error
+  42420 "failed to retrieve data"), including every story on it. Use plain summation and derive
+  averages with calculations. [observed]
+- **Version names**: a `/` in the version description makes the member write fail with an empty
+  HTTP 500. [observed]
+- **Data locking via model update:** a model design-time update resets the locking driver
+  dimensions — set locking last. [observed]
+- **Fixed run time:** roughly 1.5–2 s per step and per action regardless of data size. Merging
+  several script steps into one script (two actions: 7.4 s instead of ≈12 s) is the cheap
+  optimisation; keep the cross-model step that switches models. [observed]
+- **Prices and other non-additive measures** (unit prices, unit costs), and helper/sum accounts,
+  must not be exported into an additive warehouse view. A feedback job to a warehouse should
+  fingerprint per version, replace per version in one transaction, and reconcile SAC aggregation
+  = table = view. [observed] Required dimensions plus a calculated average price are the
+  documented way to avoid summing prices; materialise a two-driver product (quantity × price) at
+  leaf level. [synthesis]
+- **Planning over a live connection depends on the connection type.** The Help sentence "tables
+  built on BW live connection models don't support input mode" describes the connection type
+  **SAP BW**, not live planning in general. Input-ready queries of **BPC Embedded (BW-IP)** can
+  be planned from SAC through the *Live Data Connection to SAP BPC Embedded* (same BW system,
+  different connection type): disaggregation, locks, data slices and characteristic relationships
+  run in BW, and planning sequences start from the BPC planning-sequence starter widget.
+  Preconditions: the InfoProviders are assigned to a BPC model in a BPC environment; licence at
+  least Planning Standard. **Not available:** data actions and multi actions, SAC version
+  management, SAC data locking, and (per an older list) new rows and work status. The
+  authoritative list is the SAP note on supported planning features for BPC live connections —
+  check it before stating any limit. [documented] Name the connection type whenever you say
+  "live planning is not possible".
+
 ### Advanced formulas — syntax and parameter rules that are not in the reference
 
 **Syntax**
@@ -838,6 +940,30 @@ nine-figure amount, with no error and a successful run status.
   a load version.** Imports land on the unassigned scenario; planned versions carry their data on
   the planning scenarios. Point the reference at a planning version and the prefill reads
   nothing — and a preceding `DELETE()` will have cleared the target first.
+
+**Assumptions about advanced formulas that were wrong** — all [observed], by running the data
+action on a hand-counted slice:
+
+1. **`DATA()` does not clear its target scope.** Start the script with `DELETE()` (scope = the
+   `MEMBERSET`) to make runs idempotent.
+2. **`DATA([d/Dim]="X") = RESULTLOOKUP(...)` without a `MEMBERSET` on `Dim`** loses the other
+   coordinates in the lookup (it returns the sum). Put it in its own step with a `MEMBERSET`.
+3. **Version parameters work** in `RESULTLOOKUP([d/Version] = %P%)` and as the source version of
+   a cross-model copy (`sourceContext.Version.memberId = {paramRef}`). Parameter level `LEAF`; a
+   cross-model parameter carries the source model's `cubeId`.
+4. **Dynamic cut-over:** `IF DATEDIFF([d/Date], [d/Version].[p/CUTOVER], "MONTH") >= 0` (cut-over
+   minus date). `[d/Date].[p/CALMONTH] <= …` → `INVALID_TYPE_COMPARISON`; **there is no
+   `TODAY()`.** `[d/Version].[p/DATE_FROM] TO [d/Version].[p/DATE_TO]` separates the period from
+   the script. `PREVIOUS(12)`, `PREVIOUS(12,"MONTH")`, `PREVIOUS(1,"YEAR",[d/Date])` are valid.
+5. **Cross-model copy `completionMode:"MANUAL"`** fails (`E0302013`) when the source has a member
+   the target lacks — use `IGNORE` (§4.2).
+6. **`FIND()` over version attributes** (cut-over read from the version) works in forecast
+   layouts and calculations, **not in restricted measures**. No script API for a "custom current
+   date" was found; the workable pattern is a calculation input control holding the start year,
+   set by script.
+7. **A parse error hides the semantic errors behind it.** A forbidden `MEMBERSET [d/Version]`
+   line was only reported after an unrelated syntax error was fixed — re-validate until clean.
+   [hypothesis from behaviour]
 
 ### Calculated accounts vs. a data-action chain
 
@@ -1123,18 +1249,31 @@ Four practical notes:
 - **The package differs by object age and tenant.** Objects created through today's UI land in the
   tenant namespace; older ones may sit elsewhere. The wrong package returns "not found or you do
   not have permissions" — an authorization-looking message for a path problem (`SAC_APIS.md` §6).
-- **There is no reliable listing endpoint** for these objects. The pragmatic way to get an ID is
-  to open the object once in the UI and read it from the URL fragment
-  (`…#/dataaction&/da/PLANNINGSEQUENCE:<package>:<objectId>`).
+  Take the package from the `objectId` that `getResourceEx` / `searchAllResources` return
+  (`TYPE:<pkg>:<id>`): a story, a data action and a model on one tenant can sit in different
+  packages. Data-action ids inside multi-action tasks are `<pkg>:<id>` (no type prefix); story
+  triggers use the full `PLANNINGSEQUENCE:<pkg>:<id>`.
+- **Listing is possible — with the right verb.** `contentlib searchAllResources
+  {searchCriteria:{value:"", resourceTypes:"PLANNINGSEQUENCE;MULTIACTIONS"}}` filters
+  server-side: one string, `;`-separated. ⚠️ A comma list is silently ignored and returns
+  everything; an array is `INVALID_INPUT`. `objectmgr listObjects` exists too but returns only
+  objects with a direct right (about three quarters in one tenant) — use the search for an
+  inventory. The URL fragment (`…#/dataaction&/da/PLANNINGSEQUENCE:<package>:<objectId>`) remains
+  the fallback.
 - **Nested steps are separate objects.** A step of type nested sequence carries only a reference;
   read the referenced `PLANNINGSEQUENCE` separately or you will miss an entire piece of logic —
   cross-model `LINK` steps in particular like to hide there.
 
 ### 13.5 Validating and debugging
 
-**API writes bypass validation.** `updateObject` does not check the formula; only the editor does.
-So the loop is: write → **reload the tab** → let the editor validate → read the messages. A stale
-editor tab is worse than useless: saving from it **overwrites** your API change.
+**Writes do not stop on an invalid script, but the server can validate without the editor.**
+`objectmgr callFunction ["PLANNINGSEQUENCE","validate",[{scope:"DESIGNER",sequenceMetadata,…}]]`
+returns errors with line numbers and stores nothing. `createObjectOfType` / `updateObject` also
+return `extended.maxSeverity` (`"V"` / `"E"`) — ⚠️ but they **save an invalid script anyway**
+(HTTP 200). So the loop is: write → validate headlessly (or **reload the tab** and let the
+editor validate) → read the messages. The editor-reload loop stays useful for the UI-only
+checks. A stale editor tab is worse than useless: saving from it **overwrites** your API change.
+Request shapes: `../agent-operated-sap/SAC_PLANNING_OBJECTS_API.md` §2.
 
 Editor messages are visible list entries that **begin with the line number**, which makes them
 worth harvesting rather than transcribing:
@@ -1168,6 +1307,11 @@ Data actions fail quietly more often than they fail loudly. Before declaring one
    (§12), and the planning-area/private-version limit only shows up on the story path.
 5. **Check the target version, not just the target model** — a mis-set target version writes
    plausible numbers into the wrong place, and nothing flags it.
+6. **Run it from a multi action (public API) as well** — the parameter envelope is different
+   (`hierarchyId` mandatory, §7.5) and a data action that works from the editor can fail there
+   with "no hierarchy specified for parameter …".
+7. **After the run, check the version's edit state** — an un-published run on a public version
+   leaves public edit mode open (§12).
 
 ---
 

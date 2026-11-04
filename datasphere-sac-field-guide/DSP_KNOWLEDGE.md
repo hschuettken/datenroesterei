@@ -9,7 +9,8 @@
 **Modeling** — §1 architecture · §2 artifact types · §3 view design patterns ·
 §4 HANA SQL quirks in DSP · §5 persistence & the Data Viewer · §6 space design ·
 §7 data integration · §8 performance · §9 security · §10 deployment · §11 mistakes checklist ·
-§12 associations, texts, semantic types & hierarchies · §13 design rules from the field
+§12 associations, texts, semantic types & hierarchies · §13 design rules from the field ·
+§14 persisting with transformation flows (delta, watermark, memory budget)
 
 **Programmatic access** — see the companion file **`DSP_PROGRAMMATIC_ACCESS.md`** —
 OAuth, CLI, consumption APIs, Open SQL Schema, writing data, design-time & monitoring APIs,
@@ -203,6 +204,22 @@ WHERE DATAB >= '20220101'                            -- cut off ancient records
     map a NULL scale to 0; after deploying a fact, read the deployed CSN
     (`datasphere objects views read …`) and check `elements.<MEASURE>.scale`.
 
+19. **A `CASE` guard does not protect a division.** `CASE WHEN d = 0 THEN NULL ELSE n / d END`
+    still raises `304 division by zero undefined` on HANA — the engine may evaluate both
+    branches. A single row with factor 0 can kill a whole report query, although that row is not
+    even part of the result. Write **every** division as `n / NULLIF(d, 0)`,
+    also behind a `CASE`. Highest risk: views that compute over *somebody else's* master data
+    (rates, conversion factors, headcount) — a rate row with factor 0 exists in real data.  [field]
+
+20. **What does deploy (checked, because the CTE/`VALUES` list above makes people expect
+    more restrictions):** `ROW_NUMBER() OVER (PARTITION BY … ORDER BY …)`,
+    `MAX/MIN(…) OVER (PARTITION BY …)`, `SELECT DISTINCT` over `UNION ALL` sub-selects and
+    `CROSS JOIN` between views all compile and deploy in SQL views.  [field]
+
+21. **A table function (SQLScript view) cannot read `DUMMY`/`SYS.DUMMY` either** — the same
+    "only repository objects" rule as #8, with the message
+    `depends on following missing objects: DUMMY`.  [probe]
+
 ---
 
 ## 5. Persistence Strategy
@@ -281,6 +298,51 @@ a busy state of the preview pane, not a SQL error. Measure twice before drawing 
   green job, just too little data. The diagnostic signature is a *uniform factor* across all
   nodes of a distribution with unchanged proportions — the split is intact, the base is old.
 
+### A persisted view is a snapshot with no owner
+
+A persisted view shows the state of its **last run** — not of its sources. If nothing schedules
+that run, the view keeps serving an old state with no error, no warning and a green tick. In one
+model two persisted views stood on a snapshot weeks old; **a large share of the rows
+was missing**, and a whole side of a cockpit calculated on the old stock. Nobody
+had changed anything, which is exactly why nobody looked.  [field]
+
+The rule: **persisting a view means three things, not one** — a task chain with a `PERSIST`
+node, a schedule on that chain, and a freshness check that compares the snapshot age against a
+maximum (a monitoring endpoint, `DSP_PROGRAMMATIC_ACCESS.md` §2.2). A view for which you
+will not build all three should stay virtual.
+
+Pattern for the refresh chain:
+
+- only `PERSIST` nodes (`taskIdentifier {applicationId: VIEWS, activity: PERSIST, objectId}`),
+  run in parallel when the views do not depend on each other, hourly is plenty;
+- **no `REMOVE_PERSISTED_DATA` in front of the `PERSIST`.** A new persist replaces the old
+  snapshot; a remove-then-persist that fails midway leaves an **empty** table instead of a
+  stale one — worse, because it looks like a data loss;
+- a maximum age for the check of roughly **twice the schedule interval**.
+
+### Tooling that deploys must handle persistence itself
+
+Datasphere discards the snapshot when the **structure** of a persisted view changes. The lifecycle
+list above says the task log of that deploy shows `REMOVE_PERSISTED_DATA`; in other runs the drop
+was not reported anywhere we looked — **verify on your release** which of the two you get. A deploy
+script that does not look at persistence ends up with a view that has no matching snapshot, or
+with an orphaned one. Observed workable rule for generated deployments: before deploying, list
+which of the run's views are currently persisted; lift the persistence of those; deploy; persist
+them again afterwards (plus everything that a refresh chain maintains).  [field]
+
+This sits next to the measurement above that a deploy *without* a structural change keeps the
+snapshot: the lifting step is cheap insurance for the structural case you cannot always tell
+apart in a bulk run.
+
+### Scheduled runs need a live consent
+
+A task chain that runs under a schedule needs the **scheduling consent** of the owning user
+(`datasphere tasks consent get`). When it has lapsed, *every* node fails at once with
+`FAIL_CONSENT_EXPIRED` (sub-status `512`) — **also a manual run via the CLI** — and the
+persistence monitor shows `replicationState: E` on the persisted views. Nothing else is wrong.
+Renew with `datasphere tasks consent give`; the consent is valid for twelve months in the tested
+release, so put the renewal date in a calendar.  [field]
+
 ---
 
 ## 6. Space Design
@@ -342,6 +404,21 @@ WHERE m.LOEKZ = ''
 Flat level-column hierarchies (child + level-1-parent + level-2-parent + …) convert to
 parent-child pairs by UNION ALL across the level columns — one SELECT per level, each
 emitting `(child, parent, level)`.
+
+### Currency rates (`TCURR`) — checks before you trust a rate join
+
+Observed on one tenant; verify on yours before relying on any of it.  [field]
+
+- **Test the date handling of the standard currency view with one known rate** before building any
+  date join. `TCURR` stores the effective date inverted (`99999999 − GDATU`); whether the view you
+  consume already converts it back, and how that appears in its output column, is release- and
+  content-dependent — check one rate with a known effective date rather than assuming either way.
+- Rates may be maintained only **from the group currency to the foreign currency** — the
+  reciprocal then has to be derived. A **negative** `UKURS` means indirect quotation (quantity
+  quotation); `FFACT`/`TFACT` apply on top.
+- Rate types with a *moving* effective day (average rates dated the 22nd, 21st, 23rd …) are not
+  found by a join on a fixed date. What the report needs is **"last rate ≤ period end"**.
+- A rate row with factor 0 exists in real data — see §4.19.
 
 ---
 
@@ -444,6 +521,17 @@ WHERE d.key IS NULL
 | A flag named after its intent but defined by a convenient proxy | seven joins exclude the wrong rows; `SUM(x * NULL)` drops them silently | define the flag on the attribute it is named after; never let a NULL from a conversion reach a SUM (§13) |
 | A view with no analytic model above it | it never reaches a user; dead weight in every refactor and test | check from the table: does it reach an AM? name the consumer or drop the view (§13) |
 | A KPI defined only in a document | three evaluations, three values, each "correct" | put population, reference and variants on the AM element's `@EndUserText.quickInfo` (§13) |
+| Persisted a view, no task chain / schedule / age check | the snapshot ages silently (weeks); every consumer shows old numbers | task chain with `PERSIST` node + schedule + max-age check — or keep it virtual (§5) |
+| Task chain with `REMOVE_PERSISTED_DATA` before `PERSIST` | a failed run leaves an empty table | `PERSIST` only; a new snapshot replaces the old (§5) |
+| Scheduled chain, consent expired | every node `FAIL_CONSENT_EXPIRED`, nothing else wrong | `datasphere tasks consent get` / `give`; calendar the renewal (§5) |
+| Deploy script ignores existing persistence | structure change leaves a view without matching snapshot | lift persistence before, re-persist after (§5) |
+| Division guarded by `CASE` only | `304 division by zero` from a row nobody needs | `n / NULLIF(d, 0)` everywhere (§4.19) |
+| Ratio measure declared `AVG` over a column that is `NULL` outside the measurement | exactly half (or any wrong factor) of the true value, no error | additive numerator + additive count + `FORMULA` measure (§13) |
+| Ratio over amounts in mixed house currencies | SAC empty, InA sums different currencies | convert row-wise to a group currency first (§13) |
+| Full-load `UPSERT` into a table with large volume | space memory quota exceeded, space locked (§14.4) | watermark/delta, slices, or "Delete All Before Loading" |
+| Transformation flow built through the CLI only | editor shows validation errors, no conversion to SQL possible | build in the UI, then adjust via CLI (§14.4) |
+| Spreadsheet-maintained config with `=` notation or empty-vs-NULL selection | cells vanish, restrictions silently disappear | non-`=` prefix, visible spelling of "empty" (§13) |
+| "Paid" derived from any clearing date | reversals count as payments | filter by clearing type (§13) |
 
 ---
 
@@ -678,6 +766,62 @@ consistency checks never will. The revealing sentence comes *before* the first d
 "You make €1.2 billion with 900 people — what exactly do you manufacture?" Whoever builds demo or
 test data should be able to say that sentence before an audience does.
 
+### A ratio is two additive measures, never an average of a distance
+
+A delay measured as "days between the frozen delivery date and the goods-receipt date" lives on a
+fact whose rows are goods receipts *and* invoices. The delay column is `NULL` on invoice rows.
+Declared as an `AVG` measure, the model returned **exactly half** the true value: the aggregation
+divided the sum by the count of **all** rows, not of the measured ones. No error, every SQL check on the underlying rows was correct.  [field]
+
+Fix, and a rule: expose an **additive numerator** (sum of days, `0` outside the measurement)
+and an **additive count** (1 on measured rows only), and define the ratio as a calculated
+measure with `@Aggregation.default: FORMULA` — evaluated *after* aggregation, so it is right at
+every level. Keep the old measure name, so stories bound to it keep working. Put the numerator
+and denominator definition into the measure's `quickInfo` (§13, "A KPI without a definition
+drifts").
+
+### A ratio across house currencies has no value
+
+Numerator and denominator that sit in the **local currency of the company code** (several
+different currencies in one result) produce a ratio that SAC leaves **empty** (it refuses to add different currencies) while the InA query happily sums different currencies. Both look like a modelling problem; it is a unit
+problem.  [field]
+
+Convert **row by row, before aggregation**: add group-currency operand columns (amount × monthly rate of the
+posting period of that row), declare them with the group-currency column as their currency, and
+build the ratio over those. If a rate is missing, the converted value is `NULL` in numerator and
+denominator alike, so the ratio stays consistent — but state that the periods without a rate
+are missing from the ratio.
+
+### A clearing date is not a payment
+
+A view that takes the latest clearing date per document chain as "paid" counts a document cleared by a
+**reversal** as paid, and the lead time from invoice to payment shrinks with every cancelled invoice. The clearing *type* has to be part of the definition — only the clearing that
+is a payment may set the "paid" stage and the payment date. Check the distinct values of the
+clearing-type field before you name anything "paid".  [field]
+
+### A configuration that lives in a spreadsheet has three silent failures
+
+When business users maintain report definitions in a spreadsheet that is exported to CSV and
+loaded into local tables:
+
+1. **In a spreadsheet, every cell starting with `=` is a formula.** A cell notation such as
+   `=KPI[YTD]` is turned into a (broken) formula on save and comes back empty when read with
+   cached values — silently. Use a different prefix for your own notation.
+2. **CSV has no difference between `''` and `NULL`.** A selection "partner = empty" (external
+   business) becomes "no restriction" after the round trip. Give "empty" a visible spelling
+   (e.g. two apostrophes) and translate it back in the loader.
+3. **Field lengths are checked at load, late.** Datasphere rejects the **whole** change set when
+   one value is too long. That is the good variant (nothing half-written), but the message
+   arrives after the upload, so validate lengths in the spreadsheet tool first.
+
+### Percentage variance divides by the absolute base
+
+`(A − B) / |B| × 100` — the BEx `%A` convention. With a negative base (a budgeted loss) the
+plain `(A − B) / B` flips the sign of the variance, so an improvement is shown as a
+deterioration. And to be aggregation-safe the divisor is `ABS(Σ base)`, **not** `Σ ABS(base)`: a
+report engine that carries numerator and denominator as separate additive measures and applies
+`NUM / ABS(DEN)` at display time gets this right on every level.  [field]
+
 ### Read the whole panel before saying "the product can't"
 
 Two SAC table features were communicated to a client as hard limits, and an architecture
@@ -689,3 +833,187 @@ validation-rule option that two review rounds had removed as "invented" turned o
 verbatim in the help. The rule for a knowledge base: adding a precise claim (an option name, a
 menu path, an enum) needs evidence — and **removing one needs the same evidence**. A "not found"
 from a search endpoint or a plain fetch of a single-page-app documentation site is not a refutation.
+
+---
+
+## 14. Persisting with Transformation Flows: Delta, Watermark and the Memory Budget
+
+Evidence base: a live probe on a sandbox tenant (CLI `2026.22.x`) plus SAP Help. Where the probe and
+the documentation differ, the probe wins and is marked. **Only record counts, run logs and
+generated SQL were verified — not target *values*.** The delete path through a delta chain was
+**not** tested.
+
+### 14.0 Seven design principles
+
+1. **Virtual first.** Views are the semantic, join and reporting layer. "Persist everything" does
+   not scale (memory quota; manual partition work).
+2. **Persist = transformation flow into a local table, not a persisted view.** A local table sits
+   on **disk** by default, a persisted view sits in **memory**. A view persisted by task is always
+   a full snapshot.
+3. **Delta where the volume is.** Inbound: replication flow → local table **with Delta Capture** →
+   graphical delta transformation flow → Delta-Capture target. Decide Delta Capture **when you
+   create the table** — it cannot be switched on later.
+4. **No system delta → build a watermark** (§14.3). The target table is the pointer.
+5. **Never full-load `UPSERT` on large volume.** The key comparison happens in memory and can
+   lock the space (§14.4).
+6. **A persisted view with partitions is the exception** (one or two demonstrably expensive
+   views): partitions are manual, there is no real delta, and partition settings are reported
+   not to be transported.
+7. **Build transformation flows in the UI, adjust them through the CLI.** CLI-created flows have
+   no `uiModel` (§14.4).
+
+Companion rule for what you choose to keep **in memory**: raw/harmonised layers virtual or on-disk
+local tables; in-memory only for marts, consumption and hot dimensions; persisted views sparingly.
+Memory, not disk, is what a project runs out of.
+
+### 14.1 Verified facts
+
+| Fact | Evidence |
+|---|---|
+| Graphical views, SQL views, SQLScript table functions and views with input parameters work as the **source** of a transformation flow | [probe] |
+| A view as source supports **Initial Only** (full load). "Loading delta changes from views is not supported" | [documented] |
+| Excluded as a source: views that reference remote tables (also indirectly) or carry a data access control, or consume a view that does (exception: BW-bridge remote tables). The run aborts with an error | [documented] |
+| A plain view as source with "Initial and Delta" fails validation: *"…not supported if the source is not delta-enabled"* (the run is never started) | [probe] |
+| A transformation flow **always writes `UPSERT` over the key**. There is no append mode. The only alternative is "Delete All Before Loading" = truncate + insert | [probe] [documented] |
+| Delta Capture can only be set on **new** tables; the switch is disabled on a deployed table; a key column is mandatory | [probe] [documented] |
+| A Delta-Capture table is **two objects**: `<T>` (active-records view without delete/before-image rows) and `<T>_Delta` (carries `Change_Type`, `Change_Date`) | [probe] |
+| **True delta** (Initial and Delta) ran only with the *graphical* view transformation on a Delta-Capture table into a Delta-Capture target. Run 2 without change: 0 records; run 3: only the 2 changed rows | [probe] |
+| A *SQL* view transformation on a Delta-Capture source does not make the source delta-capable (the delta switch stays off). SQLScript was not tested | [probe] |
+| The delta filter is `Change_Date >= watermark` — **inclusive**; the last batch can be read twice | [probe] |
+| A flow that writes into `<T>_Delta` sets `Change_Type = 'L'` and a current timestamp: insert and update become indistinguishable | [probe] |
+| Writing into the Delta-Capture *main* table as a target fails with a rollback; the target must be `<T>_Delta` | [probe] |
+| A flow cannot produce deletes. Delta-chain propagation of `Change_Type = 'D'` (e.g. from a replication flow) is documented but **not tested** | [probe] [documented] |
+| Watermark semantics: timestamp ≥ watermark; after success = start time of the run; reset in the Data Integration Monitor (Delta Capture settings) | [documented] |
+| **Self-reference works:** a SQLScript source may read the flow's own target (`MAX(CHANGED_AT)`), deploy and run are fine | [probe] |
+| Per flow only **one** Delta-Capture source; no union with a Delta-Capture source; no aggregation with a Delta-Capture target; deletes can get lost in inner joins on active-records views | [documented] |
+| `<T>_Delta` is an internal object; its structure may change incompatibly — do not hand it to external consumers | [documented] |
+| A run fails after more than 48 h | [documented] |
+| Persisted views live in memory; local tables default to disk, optionally in-memory; the storage selector offers only disk / in-memory in a space without data lake | [documented] [probe] |
+| Partition ranges on one dimension column; locked partitions are skipped on refresh; changing the partition definition forces a full load | [documented] |
+| Partition settings are not transported (reported in an SAP KBA that was not read in full — **verify**) | [documented, unverified] |
+| A source schema change on a replicated source table breaks delta replication flows and re-creation forces an initial load (reported in an SAP KBA that was not read in full — **verify**) | [documented, unverified] |
+
+### 14.2 Decision table
+
+| Building block | Use when | Not when |
+|---|---|---|
+| Virtual view | reporting/semantic layer, joins, filters, currency, light logic, volume computable on the fly | heavy multi-stage aggregation over large data; slow remote sources |
+| Persisted view | expensive, frequently read propagation/mart view; full run takes minutes; no delta needed | growing large data (each run is a full snapshot); history needed. Costs **memory** |
+| Persisted view + partitions | large view where only a recent slice changes and old partitions can be locked | a permanent substitute for delta: ranges and locks are manual, structure change drops persistence |
+| Transformation flow, full → local table | SQLScript logic; an intermediate layer for many consumers; **source is a view** (then only full is possible); table on disk spares the memory quota | tiny, fast data (a view is enough); **large volume via `UPSERT`** — see §14.4 |
+| Delta transformation flow (Delta-Capture table → graphical transformation → Delta-Capture target) | large, growing data; source is a local Delta-Capture table (e.g. from a replication flow); deletes should propagate | source is a view or remote table; several delta sources; logic that needs SQL/SQLScript |
+| Home-made delta (watermark + `UPSERT`) | source has a reliable change timestamp but no Delta Capture | no change marker → hash diff; deletes matter → reconcile |
+
+Use a **task chain** rather than individual schedules.
+
+### 14.3 Delta patterns
+
+**1. Native delta chain** — source → local table with Delta Capture → transformation flow
+(Initial and Delta) → target with Delta Capture.
+
+- Graphical view transformation only (§14.1).
+- In the source node choose *"Load from Table: Delta Capture"*, **not** "All Active Records".
+  The delta switches of the flow **and** the target must be on; both tables need a key.
+- The watermark is inclusive (`>=`), so the last batch may arrive twice. The target is `UPSERT`,
+  so this is harmless — unless a consumer *counts* or *appends*.
+- If you need real I/U/D change types, fill the source via a replication flow; a flow that writes
+  `<T>_Delta` produces only `L`.
+- A watermark reset in the monitor reloads the target completely; needed when the target changes.
+
+**2. Home-made watermark delta** — the source may be a view or a plain table. Verified as a
+SQLScript view transformation (component `com.sap.dwc.sqlscripttransform`), target with primary
+key, load type *Initial Only*:
+
+```sql
+return select "ID", "AMOUNT", "CHANGED_AT"
+  from "<SOURCE>"
+  where "CHANGED_AT" > (select coalesce(max("CHANGED_AT"), to_timestamp('1900-01-01 00:00:00'))
+                        from "<TARGET>");
+```
+
+Result: run 1 = 3 rows, a run without changes = 0, afterwards only the 2 changed/new rows.
+
+**There is no stored pointer: the target is the pointer.** The sub-select reads the maximum
+change timestamp from the flow's own target (empty target → `coalesce` to 1900 = initial load),
+the source delivers only newer rows, `UPSERT` writes by key, and the new maximum now sits in the
+target. Conditions: `CHANGED_AT` is set on **every** change and is monotonic; **only this flow
+writes** the target (otherwise the watermark jumps); a reload means **truncating the target**.
+
+The tested form used `>` without overlap. The recommended production form is `>=` plus an
+overlap window — this is **[inferred]**, not tested in production:
+
+```sql
+where "CHANGED_AT" >= add_days((select coalesce(max("CHANGED_AT"), to_timestamp('1900-01-01'))
+                                from "<TARGET>"), -N)
+```
+
+`N` = longest expected lateness (days; `add_seconds` for hours). `UPSERT` by key makes the overlap
+idempotent. `>` loses rows with an identical timestamp and rows committed late. Use the **source's
+change marker, never the load time**.
+
+**3. Deletes.** Neither a watermark nor a transformation flow sees a hard delete in the source,
+and a flow cannot generate one.  [inferred, untested]
+
+- Tombstone: a second flow reads target keys that are missing from the source (`NOT EXISTS`) and
+  sets `DELETED = 'X'` by `UPSERT`; the consumer view filters the flag.
+- Periodic full reconciliation, e.g. weekly "Delete All Before Loading" (truncate + insert) as a
+  full run, or a key-only comparison.
+- A delete feed from the source, if there is one.
+- Watch out: deletes can be lost in inner joins on active-records views.
+
+**4. Hash diff** (no change marker). The target keeps a `ROW_HASH`; the flow selects new or changed
+rows:
+
+```sql
+select s.* from <S> s left join <T> t on t.<KEY> = s.<KEY>
+where t.<KEY> is null
+   or t.ROW_HASH <> hash_sha256(to_binary(coalesce(s.<A>,'') || '|' || coalesce(s.<B>,'')))
+```
+
+Full source scan per run, small write volume. Catch `NULL`s with `COALESCE`. [inferred, untested]
+
+**5. Adapter idea.** Run your own logic once through pattern 2 or 4 into a *new* Delta-Capture
+table and use the native delta downstream. A flow writing into `_Delta` yields `Change_Type = 'L'`.
+[inferred, untested]
+
+### 14.4 Gotchas
+
+- **Full-load `UPSERT` can lock the space.** A flow with full load and `UPSERT` built (in hidden
+  schemas, visible only in the monitor) a large temporary comparison table in memory; run time
+  well over an hour, space over its memory quota → space locked.  [field]
+  Mechanism **[inferred]**: `UPSERT <target> SELECT … FROM <flow>$TRF_TV_…` materialises the whole
+  source result and matches it against the target by key — on a full load, the entire volume
+  every time. Countermeasures:
+  1. Full load into a non-Delta-Capture target with *"Delete All Before Loading"* (truncate +
+     insert, no key matching). Whether Datasphere then really issues `INSERT` instead of `UPSERT`
+     is to be confirmed in the run-log SQL [untested].
+  2. Keep the per-run volume small: watermark/delta instead of full `UPSERT`, or load in slices
+     (several flows, or a filter per year/range) inside one task chain.
+  3. Space workload management: set a **statement memory limit**, so an out-of-control run dies
+     with OOM instead of pushing the space over quota [SAP feature; effect on flow runs untested].
+  4. Never run a large full flow untested in a productive space; measure the peak small first.
+- **CLI-created flows have no `uiModel`:** the graphical editor shows validation errors and the
+  flow cannot be converted to SQL ("not possible to convert Graphical View Transform with
+  errors"); deploy and run still work. For delta flows build in the UI and adjust via CLI.
+- **A failed CLI deploy still persists the object** ("Changes to Deploy"); creating it again
+  answers `ObjectAlreadyExists` — then `update`.
+- **Delta Capture cannot be toggled after deploy** — re-create the table. Through the CLI a
+  Delta-Capture table is only created with an *exactly* correct CSN (guessing it ends in
+  `INVALID_DELTA`); take the CSN from a table made in the UI.
+- A hand-built SQLScript transformation needs the component `com.sap.dwc.sqlscripttransform`,
+  not `viewtransform`.
+- The CLI has **no command to run a transformation flow** — start it in the UI, read logs with
+  `tasks logs get-extended`.
+- Drag & drop in the Data Builder under browser automation works only with real drag events
+  (`Input.setInterceptDrags`), cf. `DSP_PROGRAMMATIC_ACCESS.md` §5.
+- A view with input parameters: CLI create hung for about two minutes, then succeeded. Passing a
+  parameter through from the flow is untested.
+
+### 14.5 Still untested (do not build on it)
+
+Deletes through the delta chain (`Change_Type = 'D'` from a replication flow, the data editor,
+file upload, "Delete All Before Loading"); a delta flow with a SQLScript transformation on a
+Delta-Capture source; actually *running* a plain-view source with "Initial and Delta"; parameter
+pass-through into parameterised views; partition options of persisted views and their transport;
+hash-diff, tombstone and adapter patterns; target *values* via data preview; the exact release
+number; capacity-unit cost of the Spark/file-space options.

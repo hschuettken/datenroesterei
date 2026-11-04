@@ -15,7 +15,7 @@ the usual reason an integration "works in the browser but not from the job":
 | **Public REST APIs** (`/api/v1/…`) | data import, data export, content transport, users/teams | OAuth 2.0 client | ✅ documented, stable across releases |
 | **Data Export Service** (OData) | model structure + fact/master data | OAuth 2.0 **or** a normal browser session | ✅ |
 | **InA** (`/sap/bc/ina/service/v2/…`) | analytical queries, server-side aggregation — the protocol stories and Data Analyzer use | browser session + CSRF | ⚠️ internal protocol |
-| **FPA REST layer** (`/sap/fpa/services/rest/…`) | everything the Modeler can do — models, dimensions, hierarchies, members, data actions, stories | browser session (user context) | ❌ unsupported (§6) |
+| **FPA REST layer** (`/sap/fpa/services/rest/…`) | everything the Modeler can do — models, dimensions, hierarchies, members, data actions, stories | user context: browser session, or an authorization-code OAuth token + refresh token (§1.1) | ❌ unsupported (§6) |
 
 ## 1. OAuth — SAC has its own identity plane
 
@@ -76,6 +76,51 @@ expose them under their own host as well. Confirm the working base URL per tenan
 assuming. If the network path to SAP rejects TLS 1.3, pin TLS 1.2 (same symptom as on the
 Datasphere side).
 
+### 1.1 Authorization code + refresh token: the browser-free route to the internal layer [observed]
+
+A **user-context OAuth token works on the internal FPA layer too**, and its refresh token takes
+the browser out of the request path. (A browser session is therefore *one* way to get a user
+identity onto that layer, not the only one.)
+
+- Client purpose *Interactive Usage* / grant *Authorization Code*, any redirect URI — nothing
+  needs to listen; read `?code=` from the address bar of a logged-in tab. The access token lives
+  about 1 h; scopes include the tenant's `sap.fpa.user`. The response includes a **refresh
+  token**, which was **not rotated** on use. Its lifetime is a client setting (default 720 h,
+  longer possible up to a documented maximum) and decides how often a human is needed.
+- ⚠️ **The token is not used as a bare header on the FPA layer.** Make one
+  `GET …/epm/contentlib` with `Authorization: Bearer` and `x-csrf-token: fetch` (the call itself
+  answers `500 doGet not implemented` — ignore that). The response sets the session cookies and
+  the CSRF token, and every POST must then reuse the **same HTTP session**. A POST with only the
+  bearer header is `403` / HTML.
+- ⚠️ **A client-credentials token is ignored by the FPA layer** (`200` + HTML login stub). The
+  public API accepts it.
+- ⚠️ **The secret displayed in the client dialog is a placeholder** (fixed length, e.g. 23
+  characters). The real one appears only through the *copy key* action of the creation-result
+  dialog, which is disabled when editing the client later. A client created with the placeholder
+  fails with `401 invalid_client`.
+- Consequence for §6: the governance statement stands — it is still a user identity and the
+  audit trail is the token owner — but "cannot run without a browser session" does not.
+
+Recipes (cookie-harvest fallback, client guard rails): `../agent-operated-sap/SAC_HEADLESS_ACCESS.md`.
+
+### 1.2 What a technical identity cannot do [observed]
+
+- A client-credentials token carries a client id but **no user**; there is no technical
+  principal in SCIM and `scim/Me` is `404`.
+- The client's *Access* list is a set of API areas (about 18: story handling, file repository,
+  resource permissions, modelling, export, import, user provisioning, …), not roles or teams, and
+  the client cannot be a **share target** (folder sharing accepts existing users/teams only).
+  Hence a multi-action start by a technical client stays `403`.
+- A SAML-2.0-bearer client works only if the tenant trusts an identity provider you control;
+  adding one is a tenant-wide trust change (the key holder can impersonate anyone, administrators
+  included). Not recommended.
+- A "technical user" created in SAC when sign-in runs through a central identity service has
+  only its SAC half; it cannot authenticate without an identity-service account and mailbox, so
+  it cannot get an authorization code or refresh token. It also consumes a planning licence.
+- Objects written through the user token show that user as `owner` / `changedBy`: version history
+  and activity attribute every API run to the token owner. Do not base a four-eyes control on the
+  SAC user id when the starter is always the same person.
+
 ## 2. The supported public APIs
 
 | API | Base path | What it does |
@@ -100,6 +145,35 @@ Also: there is **no add-member endpoint** — membership changes are a `PATCH` o
 `op: add` / `remove`, **never `replace`** (which evicts everyone else). A `409` on create is a
 name conflict, not proof of ownership and not a source for the id. The CSRF token is required
 only on the browser domain; the direct API domain does not need it.
+
+**Further observations on the public API** [observed]:
+
+- **Header `x-sap-sac-custom-auth: true` — opposite behaviour per token type.** A
+  client-credentials token needs it (without it: `200` + HTML login page ⚠️); an
+  authorization-code token must **not** send it (`500 "A server error has occurred"`). *Field
+  observation, re-test on your tenant.* Verify the body is JSON, not the status.
+- **Two CSRF tokens:** the internal layer's (from `GET …/epm/contentlib`, 32–44 characters) and
+  the public API's (`GET /api/v1/csrf`, about 96 characters). Each gets `403` on the other's
+  endpoints.
+- **Stories:** `GET /api/v1/stories` lists `[{name, description, createdBy, id, created, changed,
+  isTemplate, isSample, changedBy, openURL}]` — a **subset** of what the content library sees
+  (about 97 % in one tenant: what the principal may see). Not an inventory.
+- **Multi actions:** `POST /api/v1/multiActions/<pkg>:<id>/executions` (+ `GET …/executions/<id>`)
+  — a **user** token with Execute rights on the object; client-credentials → `403`
+  (`598000998`), unknown id → `404` (`596000996`). The multi action must have
+  `publicAPIAccess:true`. Envelope and traps: `SAC_KNOWLEDGE.md` §7.5.
+- **Data Export Service with a client-credentials token needs no object rights** — only the
+  scope. `…/providers/sac/<model>/FactData` and `MasterData` answered `200` for a model in
+  someone's private folder. Treat the scope as the whole authorization and create a **dedicated
+  read-only client with only the "Data Export Service" access** (verified: with it the stories
+  list is `500`, SCIM `400 not authorized`, multi-action start `404`).
+- **Model versions:** `GET /sap/fpa/services/rest/v1/internal/models/<m>/versions` (the same under
+  `/v1/public/…` and `/api/v1/models/<m>/versions`); actions under `…/version-actions/<action>`
+  (`../agent-operated-sap/SAC_PLANNING_OBJECTS_API.md` §4).
+- **Model list:** `GET /sap/fpa/services/rest/v1/internal/models` (planning + analytic) vs
+  `GET /api/v1/dataimport/models` (importable) — different counts; both are views by right.
+- **Calendar:** `POST /api/v1/calendar/events` copies an existing event that has external API
+  access enabled; `errCreateEventNotExist` otherwise.
 
 **The structural limit worth stating up front:** none of the supported APIs can *add a dimension
 or change a formula in place*. Master data and facts are fully covered; model **structure**
@@ -179,6 +253,8 @@ The tell that this is real: `FactData` **rejects** a partial `$select` with
 - Dates arrive as strings (`'202606'`); an unused time dimension can come back as `'0000'`.
   Master-data attributes appear on `FactData` as `<Dim>___<Attribute>` (three underscores).
   Unmapped import columns show up as `'#'` — a sudden surge of `#` is a **mapping** symptom.
+- **Pace the client:** keep at least 0.2 s between calls; each aggregation query costs about 1 s
+  server-side regardless of the size of the result.
 - **Every DES query is logged.** For high-frequency verification during development, InA (§4)
   is the lighter channel.
 - For **Datasphere-backed (seamless) planning models the DES endpoints are not usable** — export
@@ -278,8 +354,10 @@ judgement should not be close:**
 
 - no compatibility guarantee — SAP can change these endpoints in any quarterly release without
   notice, and nothing in the public documentation constrains them;
-- authentication rides on a **user session**, not on a technical OAuth identity — exactly the
-  audit-trail property a regulated environment does not want;
+- authentication rides on a **user identity** — a browser session or a user-context OAuth token
+  with refresh token (§1.1) — never on a technical OAuth identity: exactly the audit-trail
+  property a regulated environment does not want (every API run is attributed to the token
+  owner);
 - no SAP incident path when it breaks;
 - writes go through the same backend validation, but they produce no supported change record
   beyond the ordinary activity log.
@@ -294,9 +372,11 @@ If you do use it, these mechanics are what actually cost time:
   data:{…}}`. Putting `?action=…` in the URL returns **400 with an empty message** — a silent,
   misleading failure. (One or two services are the exception and *do* take the action as a query
   parameter; verify per service.)
-- **A missing `?tenant=<GUID>` produces a 200 that does nothing.** Same class of failure: the
-  call reports success, the payload is ignored, nothing changes. When a write "succeeds" but has
-  no effect, check the tenant parameter before rewriting the payload.
+- **A dead session answers `200 text/html`** — not a redirect, not a 401. Always parse the body.
+- **A missing `?tenant=<GUID>` can produce a 200 that does nothing** — on tenants where the
+  parameter is required. On other tenants the bare service URL works and the parameter is not
+  needed, and a dead session gives the same symptom. When a write "succeeds" but has no effect,
+  check the body type first, then the tenant parameter, before rewriting the payload.
 - **200 is not a success signal** on several verbs. Always verify against a counted read
   (member count, object version) rather than the response.
 - **The package namespace is tenant-specific.** Objects live in a tenant namespace that differs
@@ -308,16 +388,32 @@ If you do use it, these mechanics are what actually cost time:
 - **Writes are replace, not patch.** Updating one attribute means sending the complete property
   array. Read first, change one field, write the whole thing back — and compare the field set
   you read against the one the UI sends, or you silently drop attributes.
-- **The read payload is not the write payload** for some object types (stories in particular
-  return a read-only projection that fails write validation even as an unmodified round-trip).
-  For those, the write shape has to come from a captured UI save, not from the read API.
+- **The read payload is not always the write payload.** For an **optimized story**, the
+  `getContent` response's `cdata` is written back **unchanged**: `startEdit` →
+  `updateContent {resourceId,name,description,cdata}` → `stopEdit` (`updateCounter` +1, the UI
+  shows the change); no `updateOpt` / `ignoreVersion` / `contentSize` needed. The failure that
+  looks like a non-writable projection is `500 DASHBOARD_CONTENT_INVALID`, caused by sending the
+  **inner** object (`cdata.contentOptimized`) instead of the whole `cdata`. A captured UI save is
+  needed only for *new* objects (`createTempContent`, `updateContentAndMoveResource`,
+  `createFolder`, `createContent`), and one recorded call per verb is enough. Classic stories,
+  templates, composites and insights were not tested. Details:
+  `../agent-operated-sap/SAC_STORY_FORMAT.md` §0 and §8.
 - **Optimistic locking:** objects carry a version that must be sent back. An editor left open by
   a colleague holds a version — and, worse, **their next save overwrites your API change**.
   After any API write: reload the editor tab; before any API write: make sure nobody is in it.
 - Most write verbs are **async** and return a notification id, so confirmation requires polling.
-- **API writes bypass the editor's validation.** A data action written through the API is not
-  syntax-checked until the editor opens it. The workflow is: write → reload → let the editor
-  validate → read the messages.
+- **`updateObject` / `createObjectOfType` save an invalid script anyway** (HTTP 200, with
+  `extended.maxSeverity` set) — but server-side validation exists without the editor:
+  `objectmgr callFunction … "validate"` for data actions and multi actions returns errors with
+  line numbers and stores nothing (`SAC_KNOWLEDGE.md` §13.5). The editor-reload loop remains for
+  UI-only checks.
+- **Listing:** `contentlib searchAllResources` with `resourceTypes:"A;B"` (semicolon; ⚠️ a comma
+  silently returns everything) is the reliable typed listing. `getResources` takes at most 200 ids
+  and fails as a batch on system-root folders (bisect). `objectmgr listObjects` returns only
+  objects with a direct right.
+- **The front-end bundle carries a service registry** (hundreds of REST paths with verbs) —
+  extract it instead of guessing endpoint names. Unknown verbs answer `500 "Method X was not
+  implemented"`, which also proves the endpoint and your auth.
 
 ---
 

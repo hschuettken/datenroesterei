@@ -13,7 +13,9 @@ dependency scan · §14 the clipboard triples · §15 where the truth about a lo
 key fields · §17 control groups · §18 open-ended contracts · §19 correcting without selective
 deletion · §20 stock figures in period cumulation · §21 two organisational views on one record ·
 §22 self-loop transformations · §23 manifest before system · §24 exclude in a reconciler ·
-§25 BW → Datasphere → Databricks
+§25 BW → Datasphere → Databricks · §26 regenerate after copying rule groups · §27 creating BW objects through
+the API · §28 reading a DTP definition · §29 ABAP traps from report generation · §30 clipboard transport ·
+§31 checking a self-loop
 
 Companions: **`BW_TRANSFORMATION_ROUTINES.md`** (symptom → cause → recipe for routine code) and
 **`LO_COCKPIT_EXTRACTION.md`** (activating 2LIS extractors on the ERP side).
@@ -630,6 +632,103 @@ Datasphere, Data Services); third-party ODP-RFC extraction is prohibited by SAP 
 and actively blocked by a security patch — ODP over OData stays permitted.
 
 ---
+
+## 26. After copying rule groups, regenerate before you believe the data
+
+**Field observation.** The transformation is active, every rule is correct in isolation — and the
+target still shows accounts, units and quantities from different rule groups mixed together.
+Example from a 1:4 build (detail A, detail B, total A, total B; two units of measure): the
+detail-A accounts were missing entirely, the total-A account carried unit B, the total-B account
+carried the quantity of A, and one record with neither account nor unit carried the B total.
+After regenerating the transformation (`RSDG_TRFN_ACTIVATE` with the transformation ID) and a
+full reload, everything matched per unit.
+
+**Probable cause** (not proven): the generated runtime program no longer matched the definition —
+typical when rule groups are copied and work then continues on the standard group.
+`OBJSTAT = ACT` in `RSTRAN` proves nothing here; the A and M versions were both active.
+
+Rules of thumb:
+- Fields that "wander" between rule groups are not a routine bug — regenerate first.
+- Diagnose with a breakdown of the target by account × unit with sums, not with the grand total.
+  The grand total was correct by accident (A and B were merely distributed differently).
+- Test repeatability separately: run the self-loop twice, sums must stay equal. Summation and
+  overwrite look identical on the first run.
+
+## 27. Creating BW objects through the API instead of writing tables (BW 7.5, verified on one system)
+
+Rule of thumb: **never write to system tables** — function modules / SAP classes only,
+standard dialogs allowed. Read-only SELECTs on metadata (`RSKSFIELDNEW`, `RSPCVARIANT`,
+`RSBKDTP`, `RSTRAN`, `RSPROCESSTYPES` ...) are fine. Fetch signatures first from `SEOSUBCODF` /
+`FUPARAREF` / `DD03L`. Call methods **dynamically** (`CALL METHOD ('<CLASS>')=>('<METHOD>')`): the
+report then activates even when a method is non-public; errors surface only at runtime, in the log.
+
+| Object | API | Outcome |
+|---|---|---|
+| Process chain | `CL_RSPC_CHAIN` (`CONSTRUCTOR i_new / i_with_dialog`, `ADD_PROCESS`, `CONNECT`, `CHECK`, `SAVE`, `ACTIVATE i_noplan`) | works. **Constructor with `i_with_dialog = X` on a new chain** opens the "insert start process" dialog — always pass `i_with_dialog = space`. |
+| Process variants (TRIGGER, DROPCUBE, ATTRIBCHAN, ADSOACT, AND) | class from `RSPROCESSTYPES-OBJECT`, `=>IF_RSPC_MAINTAIN~MAINTAIN( i_variant i_t_chain -> e_variant e_variant_text )` (static, dialog) | standard dialog per variant, then `COMMIT WORK AND WAIT`. TRIGGER = `CL_RSPC_TRIGGER`, DROPCUBE = `CL_RSSM_DROPCUBE`, ATTRIBCHAN = `CL_RSSM_ATTRIBCHANGE`, ADSODEL = `CL_RSDSO_DELPROC_ADSO`. Existence check: TRIGGER in `RSPCTRIGGER`, otherwise `RSPCVARIANT`. |
+| Default successor "activate aDSO" | `ADD_PROCESS( i_dont_add_default = space )` | **does not** create an activation in 7.5 -> create activations as separate ADSOACT processes with their own variant (one variant per process, one per aDSO activation in the chain). |
+| InfoSource 7.x (TRCS) | `CL_RSKS_TRCS=>FACTORY( i_structure i_s_head(RSKSNEW) i_s_head_txt(RSKSNEWT) i_t_field(RSKS_T_FIELDS = RSKSFIELDNEW) )`, then `IF_RSO_TLOGO_MAINTAIN~CHECK / SAVE(i_with_cto) / ACTIVATE` | create + save work; **activation via API returned subrc 4** -> activate by hand in RSA1 (worked cleanly). Field technique: copy the row with the same `IOBJNM` from an existing InfoSource (`RSKSFIELDNEW`), else `DDIF_FIELDINFO_GET` (parameter `LFIELDNAME` is **typed `DFIES-LFIELDNAME`**, `TABNAME` is `DDOBJNAME`). Pattern: `FIELDNM` = `/BIC/<IOBJ>` (or without the leading 0), `DTELNM` = `/BIC/OI...` / `/BI0/OI...`, `TYPE` CHA/KYF/TIM/DPA/UNI, header `AGGREGATION = 'N'`. Namespaced InfoObjects get a field name in the form `/B<nnn>/S_<IOBJ>`. |
+| Transformation | `CL_RSTRAN_TRFN=>FACTORY( i_s_source i_s_target(RSTRAN_S_TLOGO: TLOGO/OBJNM) i_new = X i_with_proposal = X )` + `IF_RSO_TLOGO_MAINTAIN~...` | 1:1 with rule proposal, active. **The proposal sets key figures to MOV (overwrite)** — silent failure, check summation by hand. `RSTRAN_API_CREATE` also exists (I_S_SOURCE / I_S_TARGET / I_T_POSIT_MAP / I_AS_EXPERT / I_WITH_ACTIVATE). |
+| End routine via API | `CREATE_END_ROUTINE( i_amdp )`, `GET_END_ROUTINE` -> `CL_RSTRAN_STEP_ROUT->STORE_ROUTINE( i_t_source = RSTRAN_T_ABAPSOURCE, lines CHAR 72 )` | check failed with subrc 8 (cause unknown) -> insert end routines by hand (about 25 lines). |
+| DTP | `CL_RSBK_DTP=>CREATE_FROM_TLOGO_LIST( i_t_tlogo i_dtptype )`, `COPY_DTP`, setters `SET_UPDMODE / SET_TH_RANGE / SET_TRAN_COL / SET_MAXSIZE ...`, `CHECK / SAVE / ACTIVATE` | not used. **Existing DTPs cannot be re-pointed to a new transformation path** -> create new DTPs in RSA1, delete the old ones, update the IDs in the chains. |
+
+Process type codes: TRIGGER, DTP_LOAD, LOADING (InfoPackage), ADSOACT, ADSODEL, DROPCUBE,
+ATTRIBCHAN, AND/OR, CHAIN, ABAP.
+
+## 28. Reading a DTP definition: `RSBKCMD-TPL_INSTANCE` is an EXPORT data buffer
+
+*Field observation, not documented.* Header `FF06...`, command `COMPRESS`; unpack with
+`CL_ABAP_EXPIMP_UTILITIES=>DBUF_IMPORT_CREATE_DATA( dbuf ) -> PARTAB` (RETURNING `TAB_CPAR`,
+NAME / DREF). The `INSTANCES` part is a command table (START, LOOP_DP, X_ADSO / X_DATASTORE,
+FILTER, ERROR_FILTER, TRFN [one per transformation in the path], U_ADSO, ENDLOOP_DP, END); field
+`CMP00009` holds the asXML of the command object, Base64-encoded. Inside:
+- `X_*` -> `N_UPDMODE`, `N_MAXSIZE`, `N_TABNAMES / FULL_OBJ` (extraction from the active table
+  `...2` via view `...6`; delta from the change log `...3`)
+- `FILTER` -> `N_T_SELFIELDS` per field with a `RANGETAB` reference; values `SIGN / OPTION / LOW /
+  HIGH` live on the heap
+- `TRFN` -> `N_TRANID`
+
+**The filter is NOT in `RSBKSELECT`** — that table holds request selections. Reading it for the
+DTP filter returns nothing and looks like "no filter" — silent failure.
+
+## 29. ABAP traps from report generation
+
+- `PERFORM ... USING |{ x }|`: string templates are **not allowed** as PERFORM parameters ->
+  helper variable.
+- The transformation routine editor wraps lines > 72 characters -> string templates break
+  ("illegal line break in string template"). Keep `|...|` lines short, split with `&&`.
+- Typed FORM parameters (`TYPE string`, `TYPE rspc_type`) called with a literal -> type conflict;
+  pass literals to untyped parameters.
+- Function modules called dynamically are strict: actual parameters must match the formal
+  parameter's type exactly (dump in `DDIF_FIELDINFO_GET`).
+- A process-chain variant can be used **once per chain** -> one variant per aDSO activation.
+- Create an activation process only for aDSOs with "activate data" (scan
+  `metadata.activate_data = X`); an aDSO without activation (inbound only, e.g. `<ADSO>`) gets no
+  ADSOACT, the successor hangs directly on the DTP.
+- AND processes (type AND) have no variant maintenance via `IF_RSPC_MAINTAIN` (the dialog returns
+  nothing) -> create them directly with `ADD_PROCESS` while building the chain.
+- Chain check RSPC 097 "process variant &1 &2 does not exist in version A" on AND processes that
+  only come into existence during the build: disappears once the chain is activated.
+- Limit parallelism: on the system in question, **at most 3 parallel branches** were tolerated
+  (a limit of that system, not documented by SAP); 14 branches straight off the start gave 14 check
+  conflicts. Build lanes (serial within a lane), AND only at real dependencies.
+
+## 30. Clipboard transport truncates long lines
+
+*Field observation.* A clipboard-driven transport that ships object definitions as JSON broke on
+single values longer than about 2000 characters (for example the Base64 payload of an unpacked DTP
+definition, §28): the line wrapper only breaks outside strings, so long lines were cut and the JSON
+no longer parsed. Remedies: parse leniently (strip the line breaks before decoding), carry the same
+content in a second field that is already wrapped at a short line length, or — better — decode the
+Base64 payload on the sender side instead of shipping the raw value. Related: §14.
+
+## 31. Checking a self-loop: inbound vs. active, delete the old request
+
+A self-loop with overwrite writes into the **inbound** table (`/BIC/A<aDSO>1`); SQL on the active
+table (`...2`) shows the result only after activation. Before any troubleshooting, `COUNT(*)` the
+inbound table. When reloading a self-loop, delete the old request, reload, activate. Debugging
+without a debugger: write lines to `MONITOR` (message `00` / `001`, `msgv1`-`msgv4` up to 50
+characters each) — they appear in the DTP monitor. Compare §5 and §6a.
 
 ## Sources
 

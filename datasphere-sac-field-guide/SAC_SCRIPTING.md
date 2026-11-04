@@ -24,10 +24,39 @@ arriving in hierarchy format.
 
 Two runtime facts that shape debugging: **validation errors surface as `console.error` in the
 main frame** (readable over a browser automation channel), whereas a script's own
-`console.log` may not — diagnose with `Application.showMessage` instead. And **events inserted
-into the story JSON by hand may never fire**: one page's `onInitialization` ran, another page's
-`onActive` / `onInitialization` did not, most likely because page metadata is computed only
-when the editor saves. Touch a new handler once in the script editor and save through the UI.
+`console.log` may not — diagnose with `Application.showMessage` instead. And **events written into
+the story JSON do fire — when the key has the right shape.** [observed] Widget events are keyed
+`[{"story":"storyID"},{"<widgetToken>":"<widgetId>"}]`; **page** events are keyed
+`[{"appPage":"<pageId>"}]` — *without* the `story` part; timers `[{"timer":"<uuid>"}]`. In one
+test, 123 of 123 navigation targets driven by generated handlers worked with real clicks. An
+earlier observation (one page's `onInitialization` ran, another page's `onActive` /
+`onInitialization` did not) is **not resolved — verify on your release**: candidate causes are
+the page-key shape and missing `appPages[]` metadata, which the editor derives on save. If a
+generated page handler does not fire, open the page in the script editor once, save through the
+UI, and diff what the editor added.
+
+Mandatory for any widget with an event: an entry in `app.names` — without it the click does
+nothing (2 of 6 variants tested without it failed). The server stores `@app` unchecked: wrong
+tokens, missing names and invalid code all answer `200`. Test every script change with real
+clicks and use `Application.showMessage` as the diagnostics channel. Storage details:
+`../agent-operated-sap/SAC_STORY_FORMAT.md` §7.
+
+More limits seen in generated and inherited scripts [observed unless noted]:
+
+| Behaviour | Consequence |
+|---|---|
+| local declarations are **event-wide**: the same `var` name in two separate branches of one handler is rejected | give every generated block its own variable prefix; lint for duplicate declarations before building |
+| `ConvertUtils.numberToString` accepts **one** argument (in the tested tenant) | round before the call |
+| an accumulator initialised as `0` is typed integer | initialise with `0.0` for decimals |
+| `getWidgets()` needs a parameter (`getWidgets({type: WidgetType.Table})`); `cast(Type.Table)` is red in the editor | compare with `!== undefined` |
+| `Widget` has no `getDataSource()`; on a table it does, and `DataSource.getInfo()` returns `modelId`/`modelName` | go through the concrete widget |
+| `getDimensions()` takes no parameters (`getDimensions(Axis.Rows)` broke `onInitialization`) | `Table.getDimensionsOnRows()` / `…OnColumns()` |
+| no `for-in`, no `JSON`, no `parseInt` (`ConvertUtils.stringToInteger` / `stringToNumber`), no ternary, no empty array literal | `if/else`, pipe-separated strings with `split("|")`, `ArrayUtils.create(Type)` |
+| structured data between widget and script travels as a pipe string; widget events carry no parameters | signal-then-fetch: the widget raises a bare event, the script calls a getter on the widget |
+| `rankBy` on account structures fails | compute top-N in the widget, `sortByValue` in the script |
+| only one export call per event (PDF *and* PPT in one event is not possible) [documented] | separate events |
+| `Application.refreshData()` does not wait for the widgets to finish rendering [documented] | continue in `onResultChanged` |
+| `onResize` fires every 500 ms while the window size changes [documented] | no heavy work there |
 
 The one structured type you do use as a literal is the **member payload** for master-data writes
 (`{id, description, properties:{…}}`), which is accepted because it is a typed API argument.
@@ -38,7 +67,7 @@ nothing. Check both when reviewing.
 
 ## 2. The API surface
 
-The authoritative catalogue is SAP's **Optimized Story Experience API Reference Guide** (see §13),
+The authoritative catalogue is SAP's **Optimized Story Experience API Reference Guide** (see §14),
 which is organised alphabetically by class. What follows is a map of it — what exists, grouped by
 what you would go looking for.
 
@@ -74,6 +103,60 @@ fastest way to see which of these an existing story actually touches before you 
 > added. If a call the documentation shows does not resolve in the editor, check the guide's
 > version against your tenant's release before assuming you have the syntax wrong.
 
+### 2.1 Technical objects and page lifecycle [observed]
+
+- **Timer** (technical object): `Timer.start(seconds)`, `Timer.stop()`. The `onTimeout` handler
+  can call `Application.setActivePage(...)` and set global variables, but **cannot reach any
+  widget** (app level). Two timers in parallel are fine; a timer-driven guided tour is a
+  straightforward use.
+- **Page events:** `onActive` fires on every page switch including a return; `onInitialization`
+  once per page, also when the page is the start of a deep link. `Widget.setVisible`,
+  `Button.setText`, `Application.setActivePage` and `refreshData` work from page scripts.
+  Cross-page access to a widget stays forbidden (§1): pass state through global variables and
+  consume it in the target page's `onActive`.
+- **Initial visibility:** a section's `viewVisibility` accepts `"auto"` or a JSON-boolean string;
+  `"false"` hides at load (a script can show it), but ⚠️ `"hidden"` makes the **page fail to
+  load** ("is not valid JSON").
+- Script variables may be typed `integer`.
+- **Chart dynamics are data binding, not type switching:** there is no `setChartType`; a
+  chart-type switcher is parallel widgets plus `setVisible` (SAP's own pattern); dimensions and
+  members change with `addDimension` / `addMember` / `removeMember`. [documented]
+- **Table formatting from script:** there is no conditional-formatting / threshold API for
+  tables, and a script in the story also changes how the *first* data request treats stored
+  thresholds. The commonly repeated "scripts switch thresholds off" is not what was observed; the
+  mechanism and the fix are in `../agent-operated-sap/SAC_THRESHOLDS_TRAFFIC_LIGHTS.md` §3 and §6.
+
+### 2.2 Reaching outside SAC from a story [documented unless noted]
+
+The script API has **no HTTP client** (`fetch`, `XMLHttpRequest`, `NetworkAccess` appear nowhere
+in the 2026.15 reference). The sanctioned side doors:
+
+| # | Channel | Direction | Notes |
+|---|---|---|---|
+| A | **Custom widget** (web component) with `fetch` | browser → any HTTPS service | CORS at the target; tenant CSP allow-list if CSP is on; widget upload is an admin task; browsers ≥ Chrome/Edge 79 |
+| B | **Web-page widget + `postMessage`** | iframe ↔ story script | the target page must allow framing (`frame-ancestors <SAC URL>` / `X-Frame-Options`), blank otherwise; shows as a placeholder in PDF export |
+| C | **OData-service technical object** | script → backend OData V4 | only over an existing live connection with CORS (S/4, BW, HANA, BPC); simple parameter types; max 1,000 entities without query options; **not** for charts/tables; availability in the optimized story experience to be checked |
+| D | **Multi-action REST** | external → SAC | `SAC_KNOWLEDGE.md` §7.5 |
+| E | `Image.setImage(url)` | script → browser GET | rendering by your own service (badge, sparkline); no return channel |
+| F | `NavigationUtils.openUrl(url, newTab)` | script → new tab | ignored during scheduled runs; pop-up blockers |
+| G | `Application.postMessage` / `onPostMessageReceived` | story embedded in a host iframe ↔ host | host origin must be in *Trusted Origins* |
+| H | indirect: multi action → export → external engine → import | SAC ↔ outside | for logic advanced formulas cannot do (e.g. SQL/Python) |
+
+Nothing in the script API calls Datasphere; Datasphere is consumed only as a live data source.
+**The three allow-lists are not the same thing:**
+
+| List | Where | Governs |
+|---|---|---|
+| **CSP trusted domains** | System administration → Security → Content Security Policy (directives per domain: `script-src`, `connect-src`, `img-src`, `style-src`, `font-src` — **`frame-src` is not selectable**) | what the *story page* may load/call; relevant only if CSP is switched on; violation = blank widget + console "CSP error … blocked URI" |
+| **Trusted Origins** | System administration → App integration | who may embed *SAC in an iframe* |
+| **CORS at your server** | your backend | whether the browser hands the response to the SAC origin (always for A and B) |
+
+Whether a CSP is active on a tenant is not visible from the story; a widget host that worked on
+one tenant says nothing about another — plan an admin approval for productive tenants.
+*Field observation, re-test on your tenant:* in one test the app page sent only
+`frame-ancestors`, and external scripts and `fetch` from a custom widget worked **with no
+allow-list entry** on that tenant.
+
 ## 3. Reading filters — story filter vs widget filter
 
 The story-level filter is read through the **file data source**, not through a widget:
@@ -103,6 +186,30 @@ Three things go wrong here in practice:
    naive search-and-replace across a story definition destroys the already-migrated references.
    Count first, replace by descending length or with word boundaries, and verify the residual count
    before saving.
+
+### The filter contract for scripts that evaluate data
+
+**`getDimensionFilters()` is not an inventory of the effective filters** (this generalises
+item 1 above). Against a live Datasphere model, a *native story filter* reduced
+`getResultSet()` to the chosen segment while `getDimensionFilters("<Dimension>")` stayed empty; a
+native *widget* filter was readable; time filters are not returned at all [documented]. An empty
+array must never be labelled "unfiltered". [observed] A runtime application therefore has to:
+
+1. fix its **leading data source** and the filter dimensions it supports;
+2. derive the effective candidate space from the **result set**, not from the filter list (the
+   visible period can be read from `getDataSelections({})` over *all* cells, numeric members
+   only — the first 500 cells may be an "all years" row);
+3. treat an independent widget filter as *not* a global context;
+4. not assume cross-model mappings — derive them through booked keys and apply them on the
+   target page.
+
+**Timing:** after setting a filter, wait for `onResultChanged`; do not report the old result set
+as the new finding in the same event. Initial table results can exist *before* the event is
+registered — also check data readiness in the local `onInitialization` / `onActive`. **Several
+filter setters in one event can silently overwrite each other** — one changed dimension per
+result tick (the same discipline as the next subsection). One `@app.events` entry per widget
+holds all its events. Money amounts carry the currency read from the result set, not a
+hard-coded one.
 
 ### Dimension instances are per model dataset, not per widget
 
@@ -427,10 +534,45 @@ measured in a tenant; none is visible from the code.
    pagination and duplicates model logic. Send the question plus context (filters, selection) to
    a backend that owns the data; bring back a result, or a list of proposals the story script
    writes into a private version.
+7. **One widget that is not Lite-Viewer-capable (`supportsLWV:false`) pulls the whole story out
+   of the Lite Viewer.** Check the flag.
+8. **A story that contains a custom widget opens in the app shell with a different renderer**:
+   shapes without explicit theme override settings turn theme-grey
+   (`../agent-operated-sap/SAC_STORY_FORMAT.md` §10).
+9. **A widget instance can be written into a story headless** — entity shape and the
+   `entity.data.properties` rule in `../agent-operated-sap/SAC_STORY_FORMAT.md` §7. The widget host
+   must be reachable unauthenticated (item 4).
+10. **Never put a credential in script-object source, a click handler, a global-variable default
+    or a widget property.** Story JSON is readable by everyone who can export or dump stories;
+    in a corpus of stories, credentials turned up in all four places. Route calls through a
+    token-exchanging proxy; direct browser → data-platform calls fail on CORS and
+    third-party-cookie rules inside the SAC iframe.
 
 ---
 
-## 13. Sources
+## 13. Performance budget for scripted stories [documented unless noted]
+
+- Weight budget **5 units per page**: popup 0.2; button / dropdown / switch / panel / input 0.1;
+  filter line 0.1; chart 0.3; table 0.6; geo map 1.0; expanded filter 0.4. (4.8 is already the
+  border.)
+- Charts ≤ ~500 data points; collapse dimensions with ≥ 100 members; top-N manual rather than
+  automatic; background images ≤ 1 MB (prefer SVG); fewer pages.
+- Loading: *viewport loading* (default, view mode only), *background loading*, *none* (edit menu
+  → data refresh loading optimisation). Set **"always initialize on startup"** for every widget
+  touched in `onInitialization` (inside a container it works only if the container is visible or
+  also set); pure "data pool" widgets go directly on the page.
+- `ds.setRefreshPaused(true)` until filters are set; `PauseMode.Auto` pauses invisible widgets;
+  "refresh active widgets only".
+- Fewer round trips: pass `MemberInfo` to `setDimensionFilter`; `loadDescriptions:false` for BW
+  `setVariableValue`.
+- Several `setDimensionFilter` calls on N widgets in `onInitialization` cost N+1 queries — use a
+  static widget filter for the start state. [observed] Removing all script events from a
+  generated story halved the data requests per page. [observed]
+- Measuring load time and persisting a slow federated view: `../agent-operated-sap/VERIFICATION_LOOPS.md`.
+
+---
+
+## 14. Sources
 
 - **Optimized Story Experience API Reference Guide** (published per release; the class catalogue,
   method signatures, enums and event handlers) —

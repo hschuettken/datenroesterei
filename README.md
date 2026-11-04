@@ -24,7 +24,7 @@ This repository is the evidence; that is the argument.
 
 ## What is here
 
-### [`datasphere-sac-field-guide/`](datasphere-sac-field-guide/) — seven documents, ~3,700 lines
+### [`datasphere-sac-field-guide/`](datasphere-sac-field-guide/) — seven documents, ~4,600 lines
 
 A working reference for building and operating SAP Datasphere and SAC planning. Modeling
 knowledge and programmatic access are kept apart on purpose: the modeling files are read front to
@@ -32,16 +32,27 @@ back, the access files are opened when a specific question comes up.
 
 | Document | Covers |
 |---|---|
-| `DSP_KNOWLEDGE.md` | architecture, artifact types, view design, HANA SQL quirks in DSP, persistence, space design, integration, performance, security, deployment, semantics & hierarchies, design rules from the field |
-| `DSP_PROGRAMMATIC_ACCESS.md` | OAuth and the identity model, the CLI (incl. SQL views and analytic models from CSN), consumption OData, Open SQL Schema, writing and reading data, orchestration, design-time & monitoring APIs, operating a bulk deploy, transport |
-| `SAC_KNOWLEDGE.md` | planning models, data actions, advanced formulas in depth, allocations, multi actions, performance, pitfalls, asymmetric reporting, authoring a data action end to end |
-| `SAC_APIS.md` | the four SAC access planes, OAuth, Data Import/Export, Content Network, SCIM, the DES protocol, InA, import-job automation |
-| `SAC_SCRIPTING.md` | the scripting language and its limits, the API catalogue, filters, hierarchy format, master-data CRUD, the planning API, utility classes, custom-widget delivery |
+| `DSP_KNOWLEDGE.md` | architecture, artifact types, view design, HANA SQL quirks in DSP, persistence (and who owns a snapshot), space design, integration, performance, security, deployment, semantics & hierarchies, design rules from the field, transformation flows (delta, watermark, memory budget) |
+| `DSP_PROGRAMMATIC_ACCESS.md` | OAuth and the identity model, the CLI (incl. SQL views, associations and analytic models from CSN, transformation flows), consumption OData, Open SQL Schema, writing and reading data, orchestration, design-time & monitoring APIs, operating a bulk deploy, transport |
+| `SAC_KNOWLEDGE.md` | planning models, data actions, advanced formulas in depth, allocations, multi actions (incl. starting one from outside), performance and limits, pitfalls, asymmetric reporting, authoring a data action end to end |
+| `SAC_APIS.md` | the four SAC access planes, OAuth (incl. the authorization-code + refresh-token route to the internal layer, what a technical identity cannot do), Data Import/Export, Content Network, SCIM, the DES protocol, InA, import-job automation |
+| `SAC_SCRIPTING.md` | the scripting language and its limits, the API catalogue, timers and page lifecycle, reaching outside SAC, filters, hierarchy format, master-data CRUD, the planning API, utility classes, custom-widget delivery, a performance budget |
 | `SEAMLESS_PLANNING.md` | SAC planning persisted in Datasphere: the inverted architecture, prerequisites, the restrictions that decide feasibility, sizing |
 
 Start with [the guide's own README](datasphere-sac-field-guide/README.md). Two walkthroughs of the
 material: [Five ways SAP Datasphere tells you everything is fine](https://layer8.schuettken.net/datasphere-silent-failures/)
 and [The data action ran green and wrote nothing](https://layer8.schuettken.net/sac-planning-writes-nothing/).
+
+### [`agent-operated-sap/`](agent-operated-sap/) — ten documents, ~1,960 lines
+
+How an LLM agent drives SAP Analytics Cloud and Datasphere — and how to know afterwards that it
+worked. Headless SAC access (authorization code + refresh token instead of a browser session),
+browser automation over the Chrome DevTools Protocol, the story and planning-object formats,
+thresholds that actually colour, spec-driven generation of Datasphere views and analytic models,
+deploying without a database user, monitoring what the agent built, and the verification loops
+that catch silent failure. Attended build automation against partly unsupported interfaces — the
+folder README has the reading order and the safety note. Prose is CC BY 4.0, the short code
+snippets are MIT.
 
 ### [`abap-table-export/`](abap-table-export/) — `ZTABLE_EXPORT_CSV`
 
@@ -59,21 +70,22 @@ server. Built for tables in the billion-row class (ACDOCA and similar):
 The three design decisions behind it are written up in
 [Exporting billion-row tables from ABAP](https://layer8.schuettken.net/exporting-billion-row-tables-from-abap/).
 
-### [`bw-field-notes/`](bw-field-notes/) — classic BW and BW/4HANA, ~970 lines
+### [`bw-field-notes/`](bw-field-notes/) — classic BW and BW/4HANA, ~1,070 lines
 
 Three documents on the ABAP side of the platform: the tables that tell you what a load actually
 did (`RSBKREQUEST` / `RSPMREQUEST` and the rule of three: read → transferred → activated), the
 suffix rules of generated tables, routine mechanics (`STATICS`, the global block, compounded
 fields), the *overwrite vs. summation* defect that stays invisible until a source maps many rows
 onto one key, activation-queue diagnosis, measurement rules for financial data, and the current
-BW → Datasphere → Databricks paths. Plus ten symptom → cause → recipe entries for transformation
+BW → Datasphere → Databricks paths, plus regenerating transformations after copied rule groups,
+creating BW objects through function modules instead of tables, and reading a DTP definition. Plus ten symptom → cause → recipe entries for transformation
 routines, and a reference for activating 2LIS extractors on the ERP side.
 
 ### [`sac-hierarchy-api/`](sac-hierarchy-api/) — hierarchies without the Modeler
 
 A field guide plus Python script for creating, removing and **filling** parent-child
-hierarchies on SAC dimensions via the internal FPA REST layer — browser session only, no
-OAuth client. The README is written to be self-contained for an LLM agent: auth handshake,
+hierarchies on SAC dimensions via the internal FPA REST layer — with a browser session or
+with an authorization-code OAuth token and refresh token. The README is written to be self-contained for an LLM agent: auth handshake,
 payload shapes, the read-modify-write discipline (there is no patch API), and the
 constraints that decide the design — above all the **cross-hierarchy leaf rule**, under
 which a member that is a parent in *any* parent-child hierarchy can no longer carry fact
@@ -93,11 +105,23 @@ the two age differently.
 Everything is generalized: object names, tenants and identifiers are placeholders, and there is no
 customer-specific information anywhere in this repository.
 
+## No warranty, no liability
+
+Everything here is provided **as is, without warranty of any kind** and without support. Use is
+entirely at your own risk; to the extent permitted by law, the author accepts no liability for any
+damage, data loss or contract consequences. Nothing here is professional advice, and several
+documents describe unofficial interfaces that SAP may not support. Test on a copy or a
+non-production tenant first. Full text, in English and German: **[DISCLAIMER.md](DISCLAIMER.md)**.
+
 ## License
 
-- **Documentation** — [CC BY 4.0](LICENSE): reuse and adapt freely, with attribution.
+- **Documentation** — [CC BY 4.0](LICENSE): reuse and adapt freely, with attribution. §5 of the
+  licence excludes warranties and liability.
 - **ABAP source** — [MIT](abap-table-export/LICENSE).
 - **Python source** — [MIT](sac-hierarchy-api/LICENSE).
+
+The MIT licence provides the software "as is", without warranty of any kind. The
+[disclaimer](DISCLAIMER.md) applies to every file in this repository on top of its licence.
 
 SAP, SAP Datasphere, SAP Analytics Cloud, SAP NetWeaver and ABAP are trademarks of SAP SE. This is
 independent work with no affiliation to or endorsement by SAP.

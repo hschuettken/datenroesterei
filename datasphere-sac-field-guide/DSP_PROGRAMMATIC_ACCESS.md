@@ -220,9 +220,15 @@ updating:
 
 ```
 "@ObjectModel.modelingPattern"        : {"#":"ANALYTICAL_FACT"}
+"@ObjectModel.supportedCapabilities"  : [{"#":"DATA_STRUCTURE"}]
 "@DataWarehouse.consumption.external" : true
 elements.<key columns>                : "key": true, "notNull": true
 ```
+
+`ANALYTICAL_FACT` **alone is not enough**: without the `DATA_STRUCTURE` capability *in addition
+to* the pattern, the UI shows the type as **"Analytical Dataset (Deprecated)"** and the modeler
+warns. If a later redeploy drops that annotation the label comes back, so a generator has to emit
+it on every deploy. [field]
 
 **What the CLI does NOT do: ad-hoc SQL.** There is no `datasphere query`. Data access is the job
 of the consumption APIs (§1.3) or the Open SQL Schema (§1.4).
@@ -271,7 +277,8 @@ hit:
    the model a **new object id, and every story bound to it loses its binding** — the crosstab
    then shows axis headers and nothing else, with no error. Rule: model exists → `update
    --technical-name`, otherwise `create`.
-3. The view underneath must be `ANALYTICAL_FACT`, not `DATA_STRUCTURE`, with element annotations
+3. The view underneath must be `ANALYTICAL_FACT` (with the `DATA_STRUCTURE` capability, see the
+   callout above), not a plain `DATA_STRUCTURE`, with element annotations
    (`@Analytics.dimension`, `@Semantics.currencyCode` / `.unitOfMeasure`,
    `@AnalyticsDetails.measureType` + `@Aggregation.default` + `@Semantics.amount.currencyCode`).
    **Numeric non-measures** (sort orders, indent levels) must be marked as dimensions
@@ -279,7 +286,8 @@ hit:
 4. Four more that **the deploy survives without complaint** — visible only in the UI, never as
    an error: measures need `measureMapping`, not `sourceKey`/`key` (otherwise the model **no
    longer opens in the modeler** — blank canvas, no message); a dimension source needs a
-   duplicated, hidden key attribute with `usedForDimensionSourceKey`; a calculated measure needs
+   duplicated, hidden key attribute with `usedForDimensionSourceKey` (for a composite key the flag
+   goes on **every** part, see the trap table below); a calculated measure needs
    its formula **twice** (flat `xpr` **and** `formulaRaw`/`formula`/`elements`); a multi-part
    dimension needs a `representativeKey`.
 5. **`update` does not deploy when nothing changed in content** — return code 0, empty output,
@@ -293,6 +301,75 @@ hit:
    models first, then the view**.
 7. A new column in a *source table* must be **re-registered** (re-imported) before a view can
    reference it, or the view deploy answers `MISSING_DEPENDENCY: <TABLE>#<COLUMN>`.
+
+#### Associations on SQL views through the API [field]
+
+- **Shape.** An association is an `elements` entry (`type: cds.Association`, `target`, `on`),
+  **and** it must be repeated in `query.SELECT.mixin` **and** as a projected column
+  `{ref: [<assoc>]}`. Without the `mixin`, Datasphere treats the name as a *source column* and
+  answers `MISSING_DEPENDENCY <source>#<assoc>`. A foreign-key hint goes onto the left column as
+  `@ObjectModel.foreignKey.association`.
+- **The API cannot deploy it when the left column is spelled differently from the target key**
+  (`COMPANYCODE` against `CompanyCode`): `MISSING_DEPENDENCY <target>#COMPANYCODE`, whether the
+  reference is bare, qualified with `$projection.` or with the FROM alias. Only identically
+  spelled names go through. This is the compound-dimension rule of item 6 above, seen from the
+  other side. Alias columns spelled like the target were tried and dropped (duplicate columns in
+  the fact).
+- **The way that worked:** draw the associations **once in the Data Builder UI** (works for
+  arbitrary columns, including composite keys). From then on change them **only by
+  fetch → merge → deploy**: `GET /dwaas-core/api/v1/spaces/<SPACE>/views/<NAME>` with
+  `Accept: application/vnd.sap.datasphere.object.content+json`, modify the CSN, post it back
+  through the deploy route.
+- **A rebuild from your SQL source overwrites the UI-drawn associations.** A generator that
+  re-deploys the fact from SQL silently deletes them; treat the UI-drawn fact as the master and
+  only patch it.
+- **Renaming** an association (technical *and* business name) means replacing every token: the
+  element, the `mixin`, the column reference, the `on` condition, the foreign-key annotation —
+  and setting `@EndUserText.label`. The UI's default names look like `_4_<TARGET-PREFIX>` and
+  "<View> to <Target>".
+
+#### Analytic models through the deploy route (no CLI client needed) [field]
+
+Relevant where no OAuth client can be had and the session route (§2) is the only way in.
+
+- `POST /dwaas-core/deploy/<SPACE>/base` with
+  `content: {definitions: {<AM>: …}, businessLayerDefinitions: {<AM>: …}}` creates the model and
+  validates its **content**; the reasons come back as error codes in the body.
+- ⚠️ **`saveSucceeded: true` is also returned when the validation failed.** The object then
+  exists in the repository with `#objectStatus 0` / `deploymentExecutionStatus failed`, and is
+  overwritten by the next deploy. Read the status, not the flag.
+- `POST /dwaas-core/api/v1/spaces/<SPACE>/analyticmodels` with `Content-Type: application/json`
+  deploys as well but only answers `Failed to deploy`; the deploy route names the reason. With
+  `Content-Type: …design-time+json` it answers `FailedToObtainObjectName`.
+- In `_meta` the folder dependency is keyed `sap.dwc.analyticModel:<SPACE>.<NAME>` (not
+  `entity:`).
+- **A template is one `GET` away:** `GET …/analyticmodels/<NAME>` with
+  `Accept: application/vnd.sap.datasphere.object.content+json` returns the complete CSN of an
+  existing model; reading another model as a template is read-only and shows every shape
+  (restricted measures, story filters, hierarchies).
+
+Traps, each with the code that exposes it (extends items 1–7 above):
+
+| Trap | Error / symptom | Fix |
+|---|---|---|
+| Association present only in the cube's `mixin`, not in its `elements` | `ANALYTICAL_MODEL_INVALID_NAVIGATION_ATTRIBUTE_REF` | add it **also** as an `elements` entry (bare refs, no `$projection`) |
+| Dimension with two keys *and* a hierarchy, the fact delivers one | `HIERARCHY_INVALID_DIMENSION_KEYS` (e.g. profit centre: `ProfitCenter` + `ControllingArea`) | put **both** keys into the fact and into the association |
+| Composite key: flag only on the duplicate | modeler warning on the dimension | `usedForDimensionSourceKey` on **every** part: on the hidden duplicate **and** on the normal fact attribute of the *other* part (not on the same-named normal attribute of the duplicate) |
+| Nested `{xpr}` inside a `CASE` | deploys fine, **invalid in the modeler** | flat `CASE` expressions; intermediate results as hidden calculated measures |
+| Formula must tell `NULL` from `0` | cannot be expressed in an AM formula | flag measures in the fact (`CASE WHEN x IS NOT NULL THEN 1 ELSE 0 END`, summed) and `IF(HAS_x > 0 …)` |
+| Changing a fact while a model uses a column | `…#<column> cannot be modified because it's used by …<AM>…` | **do not delete the model**: redeploy it reduced to the rest, change the fact, redeploy it in full |
+| Story filters | — | in the cube `params["$<ATTR>"] = {}` plus `variables[<ATTR>]` with a story-filter parameter type, `mandatory`, single selection |
+
+#### Transformation flows through the CLI
+
+Summary; the design side is `DSP_KNOWLEDGE.md` §14. `objects transformation-flows
+create/update/read/delete` exist. A flow created that way has no `uiModel`: deploy and run work,
+the **editor does not** (validation errors, no SQL conversion). No CLI command runs a flow — start
+it in the UI and read logs with `datasphere tasks logs get-extended`. A failed `create` still
+persists the object, and the second `create` answers `ObjectAlreadyExists` — use `update`.
+Hand-written SQLScript transformations use the component `com.sap.dwc.sqlscripttransform`. A
+Delta-Capture table through the CLI needs an exact CSN; copy it from a UI-made table
+(`INVALID_DELTA` otherwise). [field]
 
 #### Tables in the Open SQL Schema are invisible to the space
 
@@ -378,13 +455,24 @@ that, or on a Replication Flow / Data Flow, which is what those artifacts exist 
 POST /dwaas-core/data-access/instant/<SPACE>/<TABLE>/$batch
 Content-Type: multipart/mixed;boundary=batch_id-xyz
   → inner: POST _<TABLE> HTTP/1.1  with a JSON body of the row
+           Content-Type: application/json;IEEE754Compatible=true   (decimals as STRINGS)
+           header  consumer: table-editor
+  → before: GET _<TABLE>/StandaloneService.keyExists(K='…')          (the editor's duplicate check)
   → delete by key: DELETE _<TABLE>(K1='…',K2='…')
+  → several rows in ONE batch: wrap the parts in a change set
+           Content-Type: multipart/mixed; boundary=changeset_…   with a Content-ID per part
 ```
 
 - All values as **strings**, decimals included. No CSRF token needed with a session cookie.
-- ⚠️ **DSP executes only the FIRST operation of a `$batch`** when the operations are not wrapped
-  in a changeset — and still answers HTTP 200. A batch of 20 rows writes exactly one. Send **one
-  operation per batch in a loop**; it is fast enough (dozens of rows in seconds).
+- ⚠️ **Behaviour without a change set differs between tenants/releases — verify on yours with a
+  counted read.** On one tenant DSP executed only the FIRST operation of a `$batch` and still
+  answered HTTP 200 (a batch of 20 rows wrote exactly one); on a second tenant the same shape
+  answered **HTTP 500 from the second row on and stopped**. Both are silent or half-silent
+  failures. Two safe options: **one operation per batch in a loop** (fast enough for dozens of
+  rows), or — for thousands of rows — a **change set of about 100 rows per request**, which
+  loaded all rows in a few minutes on the second tenant. Skip keys that already exist and verify
+  with `$count`. This is the practical way to load configuration data into a local table when
+  there is **no database user and no CSV import**.
 - An existing key returns `400 "Entity already exists"`, which makes the loop easy to make
   idempotent.
 
@@ -409,6 +497,39 @@ file for the user whose identity the schedule runs under (`datasphere tasks cons
 revoke`). Consent expires. When a chain that has run for months suddenly stops firing without any
 change to its definition, check consent before debugging the chain — this is a recurring and
 easily misdiagnosed outage.
+
+**Chains end to end** [field]:
+
+- **Create:** `datasphere objects task-chains create --space <S> -F tc.json` deploys directly
+  ("Saved and deployed"). Minimal CSN: `kind: sap.dwc.taskChain`, nodes `START` and `TASK`, each
+  `TASK` with `taskIdentifier {applicationId: VIEWS, activity: PERSIST, objectId: <VIEW>}`, links
+  with `statusRequired` (`ANY` / `COMPLETED`). Read an existing chain with `objects task-chains
+  read` for the exact shape.
+- **Per-node results** of a run are **not** in `tasks logs get` (status only) but in
+  `GET /dwaas-core/tf/<SPACE>/taskchains/<logId>` on the browser session.
+- **Consent first:** `datasphere tasks consent get`. `CONSENT_EXPIRED` makes *every* node fail with
+  `FAIL_CONSENT_EXPIRED` (sub-status 512) — also on a manual CLI run — and the persistence monitor
+  then shows `replicationState E`. Renew with `datasphere tasks consent give` (no arguments); the
+  consent is valid twelve months.
+- **Schedule:** editor → Schedule → Create Schedule, or
+
+  ```
+  POST /dwaas-core/tf/<SPACE>/schedules
+  {"applicationId":"TASK_CHAINS","activity":"RUN_CHAIN","objectId":"<CHAIN>","description":"<CHAIN>",
+   "activationStatus":"ENABLED","validFrom":"<UTC date>T00:00:00.000Z","validTo":"",
+   "cron":"38 */1 * * *","userType":"BUSINESS","uiVariant":"FORM"}
+  ```
+
+  **Cron is UTC.** Read back with `GET /dwaas-core/tf/<SPACE>/schedules?applicationId=TASK_CHAINS`
+  (`nextRun`).
+- **Opening the chain in the editor by URL:** changing `location.hash` alone does not load it; use
+  `window.location.replace(<origin>/<ui-path>/index.html?ag=<marker>&z=<ts>#/databuilder&/db/<SPACE>/<CHAIN>)`.
+  **The UI path prefix is tenant-dependent** (`/dwaas-core/index.html` on one tenant,
+  `/dwaas-ui/index.html` on another) — take it from a live tab, do not guess.
+- A **refresh chain** (several `PERSIST` nodes) must not contain a `REMOVE_PERSISTED_DATA` step —
+  `DSP_KNOWLEDGE.md` §5.
+- The *API* `directexecute` of a chain stays a 403 (§2.3); the CLI command works because it runs
+  under a user identity.
 
 **Design principles that matter more than the API:**
 
@@ -659,6 +780,33 @@ driving the UI is the remaining path. Three things are worth knowing before star
   page could have set", instrumentation that never fires. Compare `performance.timeOrigin` with
   the run's start before debugging page state; give drivers a per-process port and profile plus
   a terminate-on-exit.
+
+- **A human navigating in the same tab aborts the running evaluation** with a CDP error and *no
+  `result`*. The deploy may still have gone through (a view was saved with status 1 although the
+  script reported an error). **Check the object's status first, then repeat**; a repeated deploy
+  answers `DEPLOYMENT_NOT_CHANGED` and completes the follow-up steps (folder, mirror). Pinned tab
+  ids die as soon as the human closes a tab.
+- **Deploy chains: sequential, with a hard stop.** In a shell loop `… | tail` swallows the exit
+  code; use `|| { echo STOP; exit 1; }`. Retry on `502 Bad Gateway` / `ConnectError` (short CDP
+  drops happen; progress is kept, resume from the first object that is not deployed). A deploy of
+  one view took 1.5–2.5 minutes on a busy tenant.
+- **URL building:** put the space name into a deploy URL **without quotes** — a `json.dumps` inside
+  the URL produced `403`.
+- **Deleting in the repository-explorer list:** fast multi-select clicks are swallowed (only the
+  first counts) — select **one object at a time** and verify the selected count. The delete button
+  opens its dialog only on the **second** click; read the confirmation ("You have selected N
+  objects") before confirming. The dialog buttons are named `__mbox-btn-<n>` with an increasing
+  counter — read the selector from the dialog first. The search index lags: a deleted object
+  disappears from `/deepsea/repository/search/$all` and from the list only after ~10–30 s.
+  Datasphere's delete lock is a real dependency check ("used in N files").
+- **Repository search with creator and folder:**
+  `/deepsea/repository/search/$all?$apply=filter(Search.search(query='SCOPE:SEARCH_DESIGN <text>'))`
+  returns `creator_user_name`, `changed_by_user_name`, `folder_id_ext`, `technical_type`.
+- **A read-only helper for productive tenants:** a second tool that can only `GET` and refuses an
+  empty `ids=` list — an empty list returns the CSN of the **entire** space. Guard rails in full:
+  `../agent-operated-sap/DSP_AGENT_OPERATING_PLAYBOOK.md` §2.
+- The Data Viewer OData route works for views without "Expose for Consumption" and is the way to
+  test data when no database user exists. Keep `$filter` / `$apply` narrow.
 
 The stronger pattern in every case is **drive in one channel, verify in the other**: change
 something in the UI and confirm it through the CLI or the repository API (or the reverse). Two
