@@ -119,6 +119,7 @@ non-production tenant first. Full text, in English and German: **[DISCLAIMER.md]
   licence excludes warranties and liability.
 - **ABAP source** — [MIT](abap-table-export/LICENSE).
 - **Python source** — [MIT](sac-hierarchy-api/LICENSE).
+- **Code snippets in `agent-operated-sap/`** — [MIT](agent-operated-sap/LICENSE); the prose there is CC BY 4.0.
 
 The MIT licence provides the software "as is", without warranty of any kind. The
 [disclaimer](DISCLAIMER.md) applies to every file in this repository on top of its licence.
