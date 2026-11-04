@@ -956,9 +956,11 @@ action on a hand-counted slice:
 2. **Several source members written onto one target member collapse.** A lookup preserves the
    dimensions you do not mention (see above), but if the write retargets a dimension so that
    multiple source members land on one target member, their values are combined (summed) there
-   and the per-member detail is gone. Example: `DATA([d/Account]="TOTAL") = RESULTLOOKUP([d/Account]="A")`
-   plus the same for `"B"` leaves one `TOTAL` cell per remaining slice. Keep such writes in their
-   own step, scope them with a `MEMBERSET` on `Dim`, and reconcile totals afterwards.
+   and the per-member detail is gone. Example: with `MEMBERSET [d/Account] = ("A","B")`,
+   `DATA([d/Account]="TOTAL") = RESULTLOOKUP()` leaves one `TOTAL` cell per remaining slice holding
+   A + B. Two separate statements (`… = RESULTLOOKUP([d/Account]="A")`, then the same for `"B"`) do
+   *not* add up: the second overwrites the first (last one wins) unless it uses `DATA.APPEND`. Keep
+   such writes in their own step, scope them with a `MEMBERSET`, and reconcile totals afterwards.
 3. **Version parameters work** in `RESULTLOOKUP([d/Version] = %P%)` and as the source version of
    a cross-model copy (`sourceContext.Version.memberId = {paramRef}`). Parameter level `LEAF`; a
    cross-model parameter carries the source model's `cubeId`.

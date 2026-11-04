@@ -971,6 +971,7 @@ rows:
 
 ```sql
 -- project the hash so it is written into the target as ROW_HASH
+-- (HASH_SHA256 takes VARBINARY, hence to_binary around the serialized string)
 select x.* from (
   select s.*,
          hash_sha256(to_binary(
