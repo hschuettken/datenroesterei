@@ -199,9 +199,9 @@ outside the action. Choose auto-publish deliberately, and only on a version you 
     **`updateDesignTime` resets them**, set locking last.
 - **Facts in/out:** Data Import API (`POST /api/v1/dataimport/models/<m>/factData` → `/jobs/<id>` → `/validate` → `/run` → `/status`;
   mapping column→column, **numbers as strings**) and Data Export (`GET /api/v1/dataexport/providers/sac/<m>/FactDataAggregation?$select=…`).
-  Export calls cost about 1 s each on the tested workload (not a size-independent guarantee) — 6 versions × 4 queries
-  ≈ a minute. A round-trip job (SAC → warehouse) needs a per-version fingerprint, a staged load validated for
-  completeness before the delete+insert per version in one transaction, and a three-way equality check
+  Export calls cost about 1 s each on the tested workload (not a size-independent guarantee) — a handful of versions × queries
+  adds up to about a minute. A round-trip job (SAC → warehouse) needs a staged load validated for
+  completeness and parity before the delete+insert per version in one transaction, and a three-way equality check
   (SAC aggregation = table = view); what must not enter an additive view: `../datasphere-sac-field-guide/SAC_KNOWLEDGE.md` §12.
 - **Versions** [observed]: list `GET /sap/fpa/services/rest/v1/internal/models/<m>/versions`
   (`id:"public.<Name>"`, `isInPublicEditMode`, `category`, `operations{…}`; other users' private versions are invisible).
@@ -243,6 +243,6 @@ outside the action. Choose auto-publish deliberately, and only on a version you 
   (otherwise "selection contains an invalid cell") and compare with `DataLockingState.Locked`.
 - Script dialect limits (single-argument `numberToString`, event-wide `var`, array literals): `../datasphere-sac-field-guide/SAC_SCRIPTING.md` §1.
   `getResultSet()` returns only booked cells (`rs[i]["Plant"].id/.description`, `rs[i]["@MeasureDimension"].id/.rawValue`).
-- **Run time of data actions**: a measured overhead of roughly 1.5–2 s per step and per action on the tested workload (not guaranteed to be size-independent) — `../datasphere-sac-field-guide/SAC_KNOWLEDGE.md` §12.
+- **Run time of data actions**: a measurable fixed overhead per step and per action on the tested workload (not guaranteed to be size-independent) — `../datasphere-sac-field-guide/SAC_KNOWLEDGE.md` §12.
 - Registering a custom widget JSON through the UI dialog can be automated by setting the file input from a `DataTransfer`
   (no local file path needed); a manifest with URLs needs no zip.

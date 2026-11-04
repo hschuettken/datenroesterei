@@ -29,15 +29,28 @@ authorization-code token works, and its refresh token removes the browser from t
 handshake): `../datasphere-sac-field-guide/SAC_APIS.md` §1.1. The recipe:
 
 1. **Create the client** (Administration → App Integration): purpose *Interactive Usage*, grant
-   *Authorization Code*, a redirect URI that nothing listens on (an unused local port you control, e.g. `http://localhost:8080` as a placeholder — you only need to read the `?code=` off the address bar; on a shared host any local listener on that port would receive the single-use code, so use PKCE (`code_challenge`) as in `../datasphere-sac-field-guide/DSP_PROGRAMMATIC_ACCESS.md` §1.1). Refresh-token lifetime is set
+   *Authorization Code*, a redirect URI that nothing listens on (an unused local port, e.g. `http://localhost:8080` as a placeholder — you only need to read the `?code=` off the address bar; the code is single-use, so redeem it right away and do not run a listener on that port). Observed: a plain authorization-code client without PKCE worked here. Refresh-token lifetime is set
    in the same dialog (default 720 h; a longer value, up to a documented maximum, is possible —
    the lifetime is what decides how often a human has to be involved).
-2. **Fetch the code once:** open `<authorize_endpoint>?response_type=code&client_id=<id>` in a
+2. **Fetch the code once:** open
+   `<authorize_endpoint>?response_type=code&client_id=<id>&redirect_uri=<redirect_uri>` in a
    *fresh* browser tab that is already logged in; the tab ends on
-   `http://localhost:8080/?code=…`. Read the code from the tab URL.
+   `http://localhost:8080/?code=<code>`. Read the code from the tab URL.
 3. **Exchange:** `POST <token_endpoint>` with HTTP Basic (client id/secret),
-   `grant_type=authorization_code`, the same `redirect_uri` → access token (~1 h) **plus a
-   `refresh_token`**.
+   `grant_type=authorization_code`, `code=<code>`, the same `redirect_uri` → access token
+   (~1 h) **plus a `refresh_token`**.
+
+   *If your client does require PKCE* (it varies per client; see
+   `../datasphere-sac-field-guide/DSP_PROGRAMMATIC_ACCESS.md` §1.1), use a matching pair — the
+   verifier is generated once, kept, and sent only at the exchange:
+   ```
+   code_verifier  = <random 43–128 chars, A-Z a-z 0-9 - . _ ~>
+   code_challenge = BASE64URL(SHA256(code_verifier))        # no padding
+   authorize: ...?response_type=code&client_id=<id>&redirect_uri=<redirect_uri>
+                  &code_challenge=<code_challenge>&code_challenge_method=S256
+   token:     grant_type=authorization_code&code=<code>&redirect_uri=<redirect_uri>
+                  &code_verifier=<code_verifier>
+   ```
 4. **Refresh:** `grant_type=refresh_token` → new access token. The refresh token was **not rotated**
    on refresh in our observation, so one stored refresh token serves until it expires or is
    revoked.

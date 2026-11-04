@@ -637,9 +637,8 @@ and actively blocked by a security patch — ODP over OData stays permitted.
 
 **Field observation.** The transformation is active, every rule is correct in isolation — and the
 target still shows accounts, units and quantities from different rule groups mixed together.
-Example from a build with several target slices and two units of measure: some accounts were missing
-entirely, others carried the wrong unit or the quantity of another slice, and one record with neither
-account nor unit carried a total. After regenerating the transformation (`RSDG_TRFN_ACTIVATE` with the transformation ID) and a
+Typical symptoms: some accounts missing entirely, others carrying the wrong unit or the quantity
+of another slice, a record with neither account nor unit carrying a total. After regenerating the transformation (`RSDG_TRFN_ACTIVATE` with the transformation ID) and a
 full reload, everything matched per unit.
 
 **Probable cause** (not proven): the generated runtime program no longer matched the definition —

@@ -865,12 +865,12 @@ depend on a specific customer setup.
   HTTP 500. [observed]
 - **Data locking via model update:** a model design-time update resets the locking driver
   dimensions — set locking last. [observed]
-- **Run time overhead:** roughly 1.5–2 s per step and per action on the tested workload (not verified to be size-independent). Merging
-  several script steps into one script (two actions: 7.4 s instead of ≈12 s) is the cheap
+- **Run time overhead:** a noticeable fixed cost per step and per action on the tested workload (not verified to be size-independent). Merging
+  several script steps into one script cuts it noticeably and is the cheap
   optimisation; keep the cross-model step that switches models. [observed]
 - **Prices and other non-additive measures** (unit prices, unit costs), and helper/sum accounts,
   must not be exported into an additive warehouse view. A feedback job to a warehouse should
-  fingerprint per version, stage and validate completeness before replacing per version in one transaction (abort on unexpected emptiness), and reconcile SAC aggregation
+  stage per version, validate completeness and parity, then replace per version in one transaction (abort on unexpected emptiness), and reconcile SAC aggregation
   = table = view. [observed] Required dimensions plus a calculated average price are the
   documented way to avoid summing prices; materialise a two-driver product (quantity × price) at
   leaf level. [synthesis]
@@ -953,8 +953,12 @@ action on a hand-counted slice:
    constrained); (b) check source completeness before the delete (rows exist for every member in scope;
    abort otherwise, e.g. in a preceding validation step); (c) run on a private copy of the version first
    (a public version is changed for real); (d) reconcile source and target totals afterwards.
-2. **`DATA([d/Dim]="X") = RESULTLOOKUP(...)` without a `MEMBERSET` on `Dim`** loses the other
-   coordinates in the lookup (it returns the sum). Put it in its own step with a `MEMBERSET`.
+2. **Several source members written onto one target member collapse.** A lookup preserves the
+   dimensions you do not mention (see above), but if the write retargets a dimension so that
+   multiple source members land on one target member, their values are combined (summed) there
+   and the per-member detail is gone. Example: `DATA([d/Account]="TOTAL") = RESULTLOOKUP([d/Account]="A")`
+   plus the same for `"B"` leaves one `TOTAL` cell per remaining slice. Keep such writes in their
+   own step, scope them with a `MEMBERSET` on `Dim`, and reconcile totals afterwards.
 3. **Version parameters work** in `RESULTLOOKUP([d/Version] = %P%)` and as the source version of
    a cross-model copy (`sourceContext.Version.memberId = {paramRef}`). Parameter level `LEAF`; a
    cross-model parameter carries the source model's `cubeId`.
@@ -1266,7 +1270,7 @@ Four practical notes:
   {searchCriteria:{value:"", resourceTypes:"PLANNINGSEQUENCE;MULTIACTIONS"}}` filters
   server-side: one string, `;`-separated. ⚠️ A comma list is silently ignored and returns
   everything; an array is `INVALID_INPUT`. `objectmgr listObjects` exists too but returns only
-  objects with a direct right (about three quarters in one tenant) — use the search for an
+  objects with a direct right (only a part of the objects, tenant-dependent) — use the search for an
   inventory. The URL fragment (`…#/dataaction&/da/PLANNINGSEQUENCE:<package>:<objectId>`) remains
   the fallback.
 - **Nested steps are separate objects.** A step of type nested sequence carries only a reference;

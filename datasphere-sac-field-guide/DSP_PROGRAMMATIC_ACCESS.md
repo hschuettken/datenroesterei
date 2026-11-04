@@ -792,7 +792,7 @@ driving the UI is the remaining path. Three things are worth knowing before star
   check `${PIPESTATUS[0]}`, or avoid the pipe (write to a file, then `tail` the file), and stop
   with `|| { echo STOP; exit 1; }`. Retry on `502 Bad Gateway` / `ConnectError` (short CDP
   drops happen; progress is kept, resume from the first object that is not deployed). A deploy of
-  one view took 1.5–2.5 minutes on a busy tenant.
+  one view can take minutes on a busy tenant.
 - **URL building:** put the space name into a deploy URL **without quotes** — a `json.dumps` inside
   the URL produced `403`.
 - **Deleting in the repository-explorer list** (irreversible; only objects with your own scratch

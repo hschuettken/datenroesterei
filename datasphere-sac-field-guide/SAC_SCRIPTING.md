@@ -27,8 +27,8 @@ main frame** (readable over a browser automation channel), whereas a script's ow
 `console.log` may not — diagnose with `Application.showMessage` instead. And **events written into
 the story JSON do fire — when the key has the right shape.** [observed] Widget events are keyed
 `[{"story":"storyID"},{"<widgetToken>":"<widgetId>"}]`; **page** events are keyed
-`[{"appPage":"<pageId>"}]` — *without* the `story` part; timers `[{"timer":"<uuid>"}]`. In one
-test, 123 of 123 navigation targets driven by generated **widget** `onClick` handlers worked with real clicks;
+`[{"appPage":"<pageId>"}]` — *without* the `story` part; timers `[{"timer":"<uuid>"}]`. In
+testing, navigation driven by generated **widget** `onClick` handlers worked with real clicks;
 page `onActive` / `onInitialization` handlers with the `appPage` key fired in later navigation tests. An
 earlier observation (one page's `onInitialization` ran, another page's `onActive` /
 `onInitialization` did not) is **not resolved — verify on your release**: candidate causes are
@@ -37,7 +37,7 @@ generated page handler does not fire, open the page in the script editor once, s
 UI, and diff what the editor added.
 
 Mandatory for any widget with an event: an entry in `app.names` — without it the click does
-nothing (2 of 6 variants tested without it failed). The server stores `@app` unchecked: wrong
+nothing (variants tested without it failed). The server stores `@app` unchecked: wrong
 tokens, missing names and invalid code all answer `200`. Test every script change with real
 clicks and use `Application.showMessage` as the diagnostics channel. Storage details:
 `../agent-operated-sap/SAC_STORY_FORMAT.md` §7.
@@ -150,7 +150,7 @@ Nothing in the script API calls Datasphere; Datasphere is consumed only as a liv
 |---|---|---|
 | **CSP trusted domains** | System administration → Security → Content Security Policy (directives per domain: `script-src`, `connect-src`, `img-src`, `style-src`, `font-src` — **`frame-src` is not selectable**) | what the *story page* may load/call; relevant only if CSP is switched on; violation = blank widget + console "CSP error … blocked URI" |
 | **Trusted Origins** | System administration → App integration | who may embed *SAC in an iframe* |
-| **CORS at your server** | your backend | whether the browser hands the response to the SAC origin (always for A and B) |
+| **CORS at your server** | your backend | whether the browser hands the response to the SAC origin (needed only for the fetch/XHR channel; an iframe navigation or `postMessage` needs no CORS, but the host must permit framing — `frame-ancestors` / `X-Frame-Options` — and both sides must validate origins: a specific `targetOrigin` when sending, an `event.origin` check when receiving) |
 
 Whether a CSP is active on a tenant is not visible from the story; a widget host that worked on
 one tenant says nothing about another — plan an admin approval for productive tenants.

@@ -98,11 +98,11 @@ Observed **[observed]**, in this order:
    the client bundle: `thresholdsToInitializeMap` / `initializeThresholdsForExistingQueryModels`]**: the
    first request is built before the threshold definitions are bound to the query models.
 2. *Workaround:* `Application.refreshData();` in every page's `onInitialization`. The toolbar's refresh
-   button does **not** help. On pages with many data widgets (10) `onInitialization` is too early
-   (race: 0 of 2 requests carried thresholds) — start a timer (`Timer_Refresh.start(2)`) and call
+   button does **not** help. On pages with many data widgets `onInitialization` can be too early
+   (race: the requests carried no thresholds) — start a timer (`<RefreshTimer>.start(2)`) and call
    `Application.refreshData()` from its `onTimeout`. Both variants also fixed deep links to non-start
-   pages. Cost: every page queries twice (10 → 20 requests), +1–3 s to the end of data; and the second
-   round arrived 6–8 s after the first (the timer is not the cause — a 0.2 s timer behaved identically;
+   pages. Cost: every page queries twice (the request count roughly doubles) and data arrives later; the second
+   round came noticeably after the first (the timer is not the cause — a very short timer behaved identically;
    `onInitialization` fires after the page is built).
 3. *Negative:* `partialLibraryLoading:false`, `loadInvisibleWidgets`, `uqmRemoteSystemNames` and the
    refresh button did nothing; `supportsBatchQuery:true` makes data stop arriving (asynchronous InA batch hangs).

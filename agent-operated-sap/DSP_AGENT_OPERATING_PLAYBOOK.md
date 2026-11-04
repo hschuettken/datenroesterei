@@ -42,7 +42,7 @@ productive tenant should enforce all of the following in code:
 1. **Exactly one browser target, by id, and its origin is checked** before every call. Never
    match a tab by URL substring: on a shared browser the first hit may be someone else's tab, or
    — in the same browser — a *different tenant* that happens to run the same scripts (a
-   development tenant and a production tenant under different ports).
+   development tenant and a production tenant in two browser profiles).
 2. **A naming allow-list.** The tool refuses any object whose name does not start with one of its
    own prefixes.
 3. **Never touch an object whose `creator` is somebody else.** Check it before the write.
@@ -61,7 +61,7 @@ waiting to happen. Any script with a default port that points at "the" tenant sh
 guard that refuses to run unless the tab it finds is on the expected host.
 
 **Never `kill` by command-line pattern.** A pattern that also occurs in the current shell's own
-command line kills the shell; on a host shared with other agents it kills *their* processes.
+command line kills the shell; on a shared host it kills other users' processes.
 Kill by captured PID.
 
 ---
@@ -124,7 +124,7 @@ comes from reading the state — the deployed CSN, the object status, a counted 
 An agent session ends and its context is gone. What survives is what was written to a file in a
 repository. Two habits paid for themselves repeatedly:
 
-- a **session log** (what was done, what was verified, what is still open) in the repository
-  next to the work, not in the chat — compaction-proof;
-- a **structured list of open decisions** for the human, with options, instead of prose scattered
+- a **written log** (what was done, what was verified, what is still open) in the repository
+  next to the work, not in the chat;
+- a **list of open decisions** for the human, with options, instead of prose scattered
   through the conversation.

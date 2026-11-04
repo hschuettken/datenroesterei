@@ -303,7 +303,7 @@ name sets.
   unauthenticated; CSP behaviour: `../datasphere-sac-field-guide/SAC_SCRIPTING.md` §2.2.
 - Navigation without script: a shape's `definition.link{type:"page", value:<pageId>}`; a text anchor
   `<a href="#page=<id>" class="sapLumiraStoryHyperlinkWidgetMixin" data-sap-link-type="page">`; a chart
-  `vizDefinition.link`. 100+ such links were click-tested with real mouse events.
+  `vizDefinition.link`. Many such links were click-tested with real mouse events.
 - Script names (widget `name`) must be unique story-wide ("duplicate script name").
 
 ## 8. Creating a story headless [observed]

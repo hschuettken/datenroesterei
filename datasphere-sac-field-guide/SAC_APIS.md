@@ -253,8 +253,8 @@ The tell that this is real: `FactData` **rejects** a partial `$select` with
 - Dates arrive as strings (`'202606'`); an unused time dimension can come back as `'0000'`.
   Master-data attributes appear on `FactData` as `<Dim>___<Attribute>` (three underscores).
   Unmapped import columns show up as `'#'` — a sudden surge of `#` is a **mapping** symptom.
-- **Pace the client:** keep at least 0.2 s between calls; each aggregation query costs about 1 s
-  server-side regardless of the size of the result.
+- **Pace the client:** keep at least 0.2 s between calls; each aggregation query had a roughly constant server-side cost on the tested workload
+  (not verified for much larger results).
 - **Every DES query is logged.** For high-frequency verification during development, InA (§4)
   is the lighter channel.
 - For **Datasphere-backed (seamless) planning models the DES endpoints are not usable** — export

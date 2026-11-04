@@ -57,7 +57,7 @@ not a decision per object:
 
 Unknown kind → **stop with an error naming the missing mapping**, not a default.
 
-Include in the SQL generation, as columns *next to* the derived ones: the **raw** amount (`*_SAP`)
+Include in the SQL generation, as columns *next to* the derived ones: the **raw** amount (`<RAW>` suffix)
 beside the sign-converted reporting amount, so a reconciliation view can check against the
 posting rather than against your reading of it.
 
@@ -72,8 +72,8 @@ deployed views into the space schema). The one rule that makes this work:
 > tool's job.
 
 For the tool to tell tables from views by name alone, use a view-prefix pattern that ends in an
-underscore and that no source table can match — `PFX_T_COMPANY` (a view) against `PFX_T001W` (a table),
-`PFX_F_JOURNAL` (a view) against `PFX_FSITEM` (a table). One regular expression, listed in the
+underscore and that no source table can match — `PFX_T_<DIM>` (a view) against a source table's own name,
+`PFX_F_<FACT>` (a view) against a source table. One regular expression, listed in the
 generated deploy-order file, together with the instruction to extend the tool before the first
 deploy of a new prefix.
 
@@ -129,7 +129,7 @@ approach exists to avoid.
   lose their binding silently).
 - The generator **checks that the fact underneath is an `ANALYTICAL_FACT`** (and carries the
   `DATA_STRUCTURE` capability, `../datasphere-sac-field-guide/DSP_PROGRAMMATIC_ACCESS.md` §1.2) before building anything.
-- A cube that only projects fact columns gives SAC technical keys ("1000", "PC-4711"). Texts and
+- A cube that only projects fact columns gives SAC technical keys ("1000", "PC-0001"). Texts and
   hierarchies hang on the dimension views, and the model reaches them only if it declares them
   as `dimensionSources`: the cube declares **its own association** to the dimension view (as a
   `mixin` over `$projection`), and the `associationContexts` say through which step of the fact

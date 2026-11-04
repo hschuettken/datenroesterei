@@ -528,7 +528,7 @@ WHERE d.key IS NULL
 | Persisted a view, no task chain / schedule / age check | the snapshot ages silently (weeks); every consumer shows old numbers | task chain with `PERSIST` node + schedule + max-age check — or keep it virtual (§5) |
 | Task chain with `REMOVE_PERSISTED_DATA` before `PERSIST` | a failed run leaves an empty table | `PERSIST` only; a new snapshot replaces the old (§5) |
 | Scheduled chain, consent expired | every node `FAIL_CONSENT_EXPIRED`, nothing else wrong | `datasphere tasks consent get` / `give`; calendar the renewal (§5) |
-| Deploy script ignores existing persistence | structure change leaves a view without matching snapshot | lift persistence before, re-persist after (§5) |
+| Deploy script ignores existing persistence | structure change leaves a view without matching snapshot | default: list persisted views, deploy, check snapshot validity, re-persist where needed; lifting first is a guarded exception (§5) |
 | Division guarded by `CASE` only | `304 division by zero` from a row nobody needs | `n / NULLIF(d, 0)` everywhere (§4.19) |
 | Ratio measure declared `AVG` over a column that is `NULL` outside the measurement | exactly half (or any wrong factor) of the true value, no error | additive numerator + additive count + `FORMULA` measure (§13) |
 | Ratio over amounts in mixed house currencies | SAC empty, InA sums different currencies | convert row-wise to a group currency first (§13) |
@@ -970,12 +970,22 @@ and a flow cannot generate one.  [inferred, untested]
 rows:
 
 ```sql
-select s.* from <S> s left join <T> t on t.<KEY> = s.<KEY>
+-- project the hash so it is written into the target as ROW_HASH
+select x.* from (
+  select s.*,
+         hash_sha256(to_binary(
+           case when s.<A> is null then '~N;' else '~V' || length(to_nvarchar(s.<A>)) || ':' || to_nvarchar(s.<A>) || ';' end ||
+           case when s.<B> is null then '~N;' else '~V' || length(to_nvarchar(s.<B>)) || ':' || to_nvarchar(s.<B>) || ';' end)) as ROW_HASH
+  from <S> s ) x
+left join <T> t on t.<KEY> = x.<KEY>
 where t.<KEY> is null
-   or t.ROW_HASH <> hash_sha256(to_binary(
-        case when s.<A> is null then '~N;' else '~V' || length(to_nvarchar(s.<A>)) || ':' || to_nvarchar(s.<A>) || ';' end ||
-        case when s.<B> is null then '~N;' else '~V' || length(to_nvarchar(s.<B>)) || ':' || to_nvarchar(s.<B>) || ';' end))
+   or t.ROW_HASH is null            -- missing hash (legacy rows): treat as changed
+   or t.ROW_HASH <> x.ROW_HASH
 ```
+
+The hash must be **in the output**: map `ROW_HASH` to the target column, otherwise
+the next run compares against nothing. A `NULL` target hash makes `<>` evaluate to unknown and
+silently skips the row, hence the explicit `IS NULL` branch.
 
 Full source scan per run, small write volume. Serialise **typed, length-prefixed, with an explicit
 NULL marker**: a plain `coalesce(x,'') || '|' || …` makes `NULL` equal to `''` and lets an
@@ -1007,7 +1017,11 @@ table and use the native delta downstream. A flow writing into `_Delta` yields `
   errors"); deploy and run still work. For delta flows build in the UI and adjust via CLI.
 - **A failed CLI deploy still persists the object** ("Changes to Deploy"); creating it again
   answers `ObjectAlreadyExists` — then `update`.
-- **Delta Capture cannot be toggled after deploy** — re-create the table. Through the CLI a
+- **Delta Capture is normally not switchable on a deployed table.** Check the documented
+  exception first (§5, item 3; SAP KBA 3630734, unverified here). If it does not apply, treat
+  "re-create the table" as an approved migration, not a casual fix: back up the data, check
+  dependent objects (flows, views, consumers), copy-test into the new table, and verify the
+  restore path before switching consumers. Through the CLI a
   Delta-Capture table is only created with an *exactly* correct CSN (guessing it ends in
   `INVALID_DELTA`); take the CSN from a table made in the UI.
 - A hand-built SQLScript transformation needs the component `com.sap.dwc.sqlscripttransform`,
