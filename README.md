@@ -92,6 +92,19 @@ which a member that is a parent in *any* parent-child hierarchy can no longer ca
 data. Unsupported API, clearly marked as such; the supported alternatives are listed
 alongside.
 
+### [`sac-app-inventory/`](sac-app-inventory/) — document an SAC application from what is actually built
+
+A standalone Python script (standard library only, read-only, deterministic) that inventories one
+SAP Analytics Cloud application — stories, models, data actions, multi actions — and writes a
+self-contained HTML report with a dependency graph, a fact pack per page and dialog (controls,
+dialog buttons and what they trigger), a technical documentation skeleton, Mermaid, CSV and a
+run-to-run diff. Ready-made prompts turn those files into technical documentation, a user guide,
+training material, acceptance tests and release notes; each prompt first asks for screenshots,
+the original specification and process material, because the more it gets, the better the
+document. Default mode uses only published REST APIs; the optional internal mode reads story and
+planning-object definitions over **unsupported internal endpoints** — test or showcase tenants
+only, with approval, no warranty.
+
 ---
 
 ## A note on what these documents are
@@ -118,7 +131,7 @@ non-production tenant first. Full text, in English and German: **[DISCLAIMER.md]
 - **Documentation** — [CC BY 4.0](LICENSE): reuse and adapt freely, with attribution. §5 of the
   licence excludes warranties and liability to the extent permitted by applicable law.
 - **ABAP source** — [MIT](abap-table-export/LICENSE).
-- **Python source** — [MIT](sac-hierarchy-api/LICENSE).
+- **Python source** — [MIT](sac-hierarchy-api/LICENSE), [MIT](sac-app-inventory/LICENSE).
 - **Code snippets in `agent-operated-sap/`** — [MIT](agent-operated-sap/LICENSE); the prose there is CC BY 4.0.
 
 The MIT licence provides the software "as is", without warranty of any kind. The

@@ -1,0 +1,10 @@
+# credentials and run outputs never go into Git
+*.env
+!sac_app_inventory.example.env
+sac_app_inventory.ini
+sac_app_inventory_out/
+out_*/
+raw/
+inputs/
+docs/
+# custom --out folders are not covered: add them here or keep them outside the repository
