@@ -165,6 +165,10 @@ All of it is optional. Each item fills a specific gap:
    spec, audience, template. Add files to `inputs/` and answer, or just say `go`.
 4. The output lands in `docs/`, with a source tag on every statement and an open-points list.
 
+5. The agent then publishes: `sac_publish.py check`, followed by `doc` / `slides`. You get PDF
+   and PPTX next to the Markdown. To change wording later, edit the Markdown and run
+   `sac_publish.py` again; there is no need to ask the AI again.
+
 Headless, without questions (missing inputs become open points):
 
 ```
@@ -177,6 +181,25 @@ Ground rules that every prompt enforces:
 - It never opens `*.env` and never reads `raw/`.
 - No business numbers and no personal names.
 - Nothing is invented from general SAC knowledge.
+
+## 8b. Presentable PDF and PowerPoint, in your corporate look
+
+```
+pip install python-pptx                       # once, for .pptx (PDF works without it)
+python sac_publish.py check docs/
+python sac_publish.py doc docs/USER-GUIDE.md --accent "#004b87" --logo inputs/templates/logo.png --label "Internal"
+python sac_publish.py slides docs/training/SLIDES.md --pptx-template inputs/templates/corporate.pptx
+python sac_publish.py doc docs/USER-GUIDE.md --tags hide --out-dir docs/customer    # without source tags
+```
+
+- Put permanent settings into the `[publish]` section of `sac_app_inventory.ini`.
+- PDF printing finds Edge or Chrome automatically. Otherwise set `SAC_PUBLISH_BROWSER=<path>`.
+- Corporate template: save it as a normal `.pptx` (not `.potx`). Its example slides are dropped,
+  and its layouts "Title Slide", "Title and Content", "Section Header" and "Two Content" are used.
+  Without a template, a neutral built-in layout is used: white, one accent colour, thin rule, page
+  numbers.
+- Formats and writing rules: [`prompts/STYLE-GUIDE.md`](prompts/STYLE-GUIDE.md). Samples are in
+  [`examples/`](examples/).
 
 ## 9. Share results safely
 

@@ -196,6 +196,25 @@ mask_tenant = no
 include_code = yes
 ; html, json, pack (userdoc_pack.md), techdoc (techdoc_skeleton.md), mermaid (graph.mmd), csv (objects.csv)
 formats = html,json,pack,techdoc,mermaid,csv
+
+[publish]
+; read by sac_publish.py (PDF / PowerPoint from the Markdown the AI agent writes)
+; accent colour for rules, numbers and title band - use your corporate colour
+accent = #1f5f8b
+; font: CSS font stack for PDF, first name is used in PowerPoint (empty = Segoe UI / Helvetica / Arial)
+font =
+; logo image for cover page and title slide (PNG/SVG/JPG)
+logo =
+; footer label on every page, e.g. Internal or Confidential - for training only
+label =
+; source tags [F] [I] ...: subtle (small grey), show, hide (customer copy; slides always move them to the notes)
+tags = subtle
+; A4 or Letter
+paper = A4
+; corporate PowerPoint (.pptx) whose masters and layouts are used; empty = built-in clean layout
+pptx_template =
+; path to msedge / chrome / chromium if not found automatically
+browser =
 """
 
 
@@ -248,6 +267,8 @@ def load_settings(a: argparse.Namespace) -> dict:
                     s[k] = _coerce(k, cp.get(sec, k))
         known = {k for keys in SECTIONS.values() for k in keys}
         for sec in cp.sections():
+            if sec == "publish":  # read by sac_publish.py
+                continue
             for k in cp.options(sec):
                 if k not in known:
                     hint = (" - credentials belong into the environment or the env file, never into the INI"

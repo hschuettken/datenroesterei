@@ -99,7 +99,9 @@ SAP Analytics Cloud application — stories, models, data actions, multi actions
 self-contained HTML report with a dependency graph, a fact pack per page and dialog (controls,
 dialog buttons and what they trigger), a technical documentation skeleton, Mermaid, CSV and a
 run-to-run diff. Ready-made prompts turn those files into technical documentation, a user guide,
-training material, acceptance tests and release notes; each prompt first asks for screenshots,
+training material, acceptance tests and release notes — delivered as PDF and editable PowerPoint
+through a deterministic publisher with a calm, consistent layout (corporate colours or template
+optional); each prompt first asks for screenshots,
 the original specification and process material, because the more it gets, the better the
 document. Default mode uses only published REST APIs; the optional internal mode reads story and
 planning-object definitions over **unsupported internal endpoints** — test or showcase tenants

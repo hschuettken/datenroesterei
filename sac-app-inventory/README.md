@@ -19,7 +19,9 @@
 `sac_app_inventory.py` reads one SAC application read-only: its stories, models, data actions and
 multi actions. It writes a report plus fact files. An AI assistant can turn those files into
 **technical documentation, a user guide, training material, test scenarios or release notes**.
-Ready-made prompts are in [`prompts/`](prompts/).
+Ready-made prompts are in [`prompts/`](prompts/). A second script,
+[`sac_publish.py`](#presentable-deliverables-pdf-and-powerpoint), turns what the AI writes into PDF
+documents and editable PowerPoint decks with a consistent layout.
 
 - **Standalone.** One Python file, standard library only (Python 3.9+), no `pip install`.
 - **Deterministic.** No AI inside the script. The same tenant state gives the same facts; only run
@@ -47,6 +49,7 @@ python sac_app_inventory.py --demo --out out_demo      # see every output withou
 | `objects.csv` | Stories, objects, dimensions, pages, controls and steps as one flat list, ready for a spreadsheet. |
 | `manifest.json` | Every call with method, path, status, size and duration. Write calls are counted and must be 0. Includes a SHA-256 per raw file. |
 | `raw/` | Raw responses. Optional (`--no-raw`). Never hand this folder to an AI. |
+| *(later, from the prompts)* | `docs/*.md` as editable sources, and `docs/*.pdf` / `*.pptx` via `sac_publish.py` |
 | `changes.md`, `changes.json` | Only with `--diff`: what was added, removed or changed between two runs, down to single controls, scripts and data action steps. |
 
 ## Published versus internal: what you get
@@ -125,12 +128,46 @@ The [`prompts/`](prompts/) folder has six ready-to-paste prompts:
 | `05-RELEASE-NOTES-FROM-DIFF` | user-facing release notes and technical change log from `changes.md` |
 | `06-COMPARE-PUBLIC-VS-INTERNAL` | what the published APIs alone give versus the internal mode |
 
+The prompts deliver **PDF and PowerPoint**, with Markdown as the editable source:
+
+- user guide, technical documentation, test specification and release notes as PDF,
+- training as an editable slide deck plus handouts and a one-page cheat sheet,
+- the comparison and the release notes each with a short deck for the meeting.
+
 Every prompt starts with an **intake step**. The agent lists what it found and then asks you
 for the material that makes the document better: screenshots, saved pages, the original
 specification (BRS, functional or technical spec), process descriptions and roles, the glossary,
 the audience and the template. All of it is optional, and the more you give, the better the
 result. Every statement in the output carries its source. Anything without a source becomes an
 open point instead of a guess, and contradictions between the spec and the build are flagged.
+
+## Presentable deliverables: PDF and PowerPoint
+
+Generated documents tend to look generated when the AI also does the layout: gradients, emoji,
+icon soup, a "Thank you" slide. Here the work is split:
+
+- **The agent writes content only**, as Markdown that follows [`prompts/STYLE-GUIDE.md`](prompts/STYLE-GUIDE.md):
+  no filler words, action titles on slides, real screenshots, a source on every statement.
+- **`sac_publish.py` does the layout**, deterministically and always the same way:
+
+| Command | Result |
+|---|---|
+| `python sac_publish.py doc docs/USER-GUIDE.md` | PDF (A4 or Letter) with cover page, numbered chapters, contents, running header, page numbers, figures with captions, callouts for notes, warnings and open points |
+| `python sac_publish.py doc CHEAT-SHEET.md --layout compact` | one-page, two-column quick reference |
+| `python sac_publish.py slides docs/training/SLIDES.md` | 16:9 deck as **editable .pptx** and as PDF. Layouts: title, section, bullets, two-column, image, statement, agenda. Speaker notes included, source tags moved into the notes. |
+| `python sac_publish.py check docs/` | flags filler phrases, emoji, overfull slides, topic-label slide titles and missing images before you publish |
+
+- **Your corporate look.** Set the accent colour, logo, footer label, font and paper size, or
+  pass a corporate **.pptx template**, whose masters and layouts are then used. All of this goes
+  in the `[publish]` section of the INI or on the command line.
+- **Customer copy.** `--tags hide` removes the source tags from the PDF.
+- **Requirements.** PDF printing uses the Edge or Chrome that is already installed: Edge ships with
+  Windows, and the script finds it automatically. The `.pptx` needs `pip install python-pptx`.
+  Without it, the deck is still produced as PDF.
+- **Examples.** [`examples/`](examples/) has a sample user guide, slide deck and cheat sheet in
+  the expected format. They use a made-up application. The rendered results are in
+  [`examples/rendered/`](examples/rendered/): `USER-GUIDE.sample.pdf`, `SLIDES.sample.pdf` and
+  `.pptx`, and `CHEAT-SHEET.sample.pdf`.
 
 ## Safety net
 

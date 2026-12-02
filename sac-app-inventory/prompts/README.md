@@ -23,12 +23,16 @@ Modes: `--internal off` gives only published REST API data (inventory, models, s
 
 | File | Purpose | Needs internal run? | Typical output |
 |---|---|---|---|
-| `01-TECHNICAL-DOCUMENTATION.md` | Technical documentation of the application | Optional (much richer with it) | `docs/TECHNICAL-DOCUMENTATION.md` |
-| `02-USER-GUIDE.md` | End-user / planner manual | Yes | `docs/USER-GUIDE.md` |
-| `03-TRAINING-MATERIAL.md` | Trainer guide, modules, exercises, slides, quiz, cheat sheet | Yes | `docs/training/` |
-| `04-TEST-SCENARIOS.md` | UAT / acceptance test cases | Yes | `docs/TEST-SCENARIOS.md` |
-| `05-RELEASE-NOTES-FROM-DIFF.md` | Release notes and change log from a diff | Yes (for control/script detail) | `docs/RELEASE-NOTES.md` |
-| `06-COMPARE-PUBLIC-VS-INTERNAL.md` | What published APIs alone give vs. internal mode | Both runs | `docs/COMPARE-PUBLIC-VS-INTERNAL.md` |
+| `01-TECHNICAL-DOCUMENTATION.md` | Technical documentation of the application | Optional (much richer with it) | `TECHNICAL-DOCUMENTATION.pdf` (+ optional briefing deck) |
+| `02-USER-GUIDE.md` | End-user / planner manual | Yes | `USER-GUIDE.pdf` with screenshots, one-page `QUICK-REFERENCE.pdf` |
+| `03-TRAINING-MATERIAL.md` | Trainer guide, modules, exercises, slides, quiz, cheat sheet | Yes | `SLIDES.pptx` (editable) + PDF, trainer guide, exercise handout, quiz, cheat sheet as PDF |
+| `04-TEST-SCENARIOS.md` | UAT / acceptance test cases | Yes | `TEST-SCENARIOS.pdf` (printable, with sign-off fields) + CSV |
+| `05-RELEASE-NOTES-FROM-DIFF.md` | Release notes and change log from a diff | Yes (for control/script detail) | `RELEASE-NOTES.pdf`, change log, short release deck |
+| `06-COMPARE-PUBLIC-VS-INTERNAL.md` | What published APIs alone give vs. internal mode | Both runs | assessment PDF + decision deck |
+
+All prompts read [`STYLE-GUIDE.md`](STYLE-GUIDE.md) first. The agent writes Markdown, and
+`sac_publish.py` (offline, deterministic) produces the PDF and PPTX in one consistent layout,
+optionally in your corporate colours or template. Markdown stays the editable source.
 
 ## How to use
 
