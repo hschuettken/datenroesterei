@@ -17,19 +17,28 @@ with SAC admin rights (step 1). After that, every run is a single command.
 - A run makes a few dozen calls, more for large applications, paged lists or many models, with a
   throttle of 0.5 s between calls.
 
-## 1. Create the OAuth clients (once, in SAC)
+## 1. Create the OAuth client (once, in SAC)
 
 In SAC: **System → Administration → App Integration → OAuth Clients → Add a New OAuth Client**.
 
+`--login` is itself an OAuth login (authorization code flow). It therefore needs **one** OAuth
+client, of type *Interactive Usage*. A browser session alone is not enough, because the script
+cannot use the session cookies of your browser.
+
 | Client | Purpose / grant | What it gives the script |
 |---|---|---|
-| **Technical client** | "API Access", client credentials | story list, folders, models, model structure, validity. Enough for `--internal off`. |
-| **User client** (optional) | "Interactive Usage", authorization code; redirect URI `http://localhost:8080` | everything the logged-in user may see: data actions, multi actions and dimensions as a list (file repository), model versions. **Required** for `--internal on`. |
+| **User client** (needed) | "Interactive Usage", authorization code; redirect URI `http://localhost:8080` | **everything**, with the rights of the logged-in user: inventory, models, structure, versions, data actions and multi actions, and internal mode. This one client is enough for every mode. |
+| **Technical client** (optional) | "API Access", client credentials | unattended runs without a person (e.g. a scheduler), but only the published part. It does not list data actions or multi actions, because a technical user sees only its own "My Files", and it cannot use internal mode. |
 
-For the technical client, select the API access scopes for story listing, data import, data
-export and user provisioning. The scope names differ slightly between releases. On the same
-admin page, note the **token URL**
+On the same admin page, note the **token URL**
 (`https://<tenant>.authentication.<region>.hana.ondemand.com/oauth/token`). The script needs it.
+
+If you also create the technical client, select the API access scopes for story listing, data
+import, data export and user provisioning. The scope names differ slightly between releases.
+
+When both clients are configured, the script uses the technical token for the published inventory
+calls and the user token for everything else. The results are the same either way. Only the
+tenant statistics can differ slightly, because the user may see private stories.
 
 ## 2. Settings file (no secrets)
 
@@ -58,8 +67,8 @@ the INI. It must be given on the command line for every run.
 
 | Variable | Meaning |
 |---|---|
-| `SAC_CLIENT_ID`, `SAC_CLIENT_SECRET` | technical client |
-| `SAC_USER_CLIENT_ID`, `SAC_USER_CLIENT_SECRET` | user client. Use `--login` to open the browser once per run. |
+| `SAC_USER_CLIENT_ID`, `SAC_USER_CLIENT_SECRET` | user client (needed). Use `--login` to open the browser once per run. |
+| `SAC_CLIENT_ID`, `SAC_CLIENT_SECRET` *(optional)* | technical client, for unattended runs |
 | `SAC_USER_REFRESH_TOKEN` *(optional)* | for unattended runs instead of `--login`. Treat it like a password: it acts with the full rights of that user. |
 | `SAC_USER_TOKEN` *(optional)* | a ready-made bearer token, e.g. for a quick test |
 | `SAC_HOST`, `SAC_TOKEN_URL` *(optional)* | override the INI |
@@ -83,11 +92,11 @@ graph and all fact files look as they will for your application.
 ## 5. Run against the tenant
 
 ```
-# A. Published APIs only, technical client. Policy compliant.
-python sac_app_inventory.py --out out_public
-
-# B. Published APIs plus user login: adds versions and the list of data/multi actions
+# A. Published APIs only, with your login. Policy compliant.
 python sac_app_inventory.py --login --out out_public
+
+# B. The same, unattended, with the technical client only (no data/multi action list, no versions)
+python sac_app_inventory.py --out out_public
 
 # C. Internal mode (test/showcase tenant, with approval): pages, dialogs, controls, scripts
 python sac_app_inventory.py --login --internal on --accept-internal-risk --out out_internal

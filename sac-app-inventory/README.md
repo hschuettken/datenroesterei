@@ -76,10 +76,10 @@ add screenshots, saved page HTML and the specification. The prompts ask for them
 python sac_app_inventory.py --selftest                       # offline: safety net + renderers
 python sac_app_inventory.py --write-config sac_app_inventory.ini
 # edit the INI: [tenant] host + token_url, [selection] prefix
-# put credentials into environment variables or sac_app_inventory.env (see HOWTO.md)
+# one OAuth client of type "Interactive Usage" (redirect http://localhost:8080) is all you need;
+# put its ID/secret into environment variables or sac_app_inventory.env (see HOWTO.md)
 
-python sac_app_inventory.py --out out_public                  # published APIs, technical user
-python sac_app_inventory.py --login --out out_public          # + user login: versions, DA/MA list
+python sac_app_inventory.py --login --out out_public          # published APIs, your browser login
 python sac_app_inventory.py --login --internal on --accept-internal-risk --out out_internal
 
 python sac_app_inventory.py --rebuild out_internal --mask-tenant --no-code --out out_share
