@@ -1,0 +1,37 @@
+# Example 2 - join (inner/left) and union.
+package:
+  name: DEMO_02_JOINS_UNIONS
+  space: DEMO_SPACE
+  catalog: ["sources/*.csn.json"]
+  timestamps:
+    SALES_ORDERS: {mod: 1700000000000, dep: 1700000000001, status: "1"}
+    SALES_ORDERS_ARCHIVE: {mod: 1700000000000, dep: 1700000000001, status: "1"}
+    REGION: {mod: 1700000000000, dep: 1700000000001, status: "1"}
+    REGION_TEXT: {mod: 1700000000000, dep: 1700000000001, status: "1"}
+    COST_CENTER: {mod: 1700000000000, dep: 1700000000001, status: "1"}
+    FX_RATES: {mod: 1700000000000, dep: 1700000000001, status: "1"}
+views:
+  - view: OrdersWithRegionName
+    label: "Orders with region name"
+    usage: relational
+    sources:
+      o: {object: SALES_ORDERS}
+      r: {object: REGION}
+    pipeline:
+      - {id: po, op: project, from: o, keep: [ORDER_ID, REGION, AMOUNT]}
+      - {id: pr, op: project, from: r, keep: {REGION: R_REGION, NAME: REGION_NAME}}      # rename the right side: names must stay unique
+      - {id: j, op: join, left: po, right: pr, type: left, on: [[REGION, R_REGION]], cardinality: "*:1"}
+      - {id: p2, op: project, from: j, keep: [ORDER_ID, REGION, REGION_NAME, AMOUNT]}
+    output: {from: p2, keys: [ORDER_ID]}
+
+  - view: AllOrders
+    label: "Orders incl. archive"
+    usage: relational
+    sources:
+      a: {object: SALES_ORDERS}
+      b: {object: SALES_ORDERS_ARCHIVE}
+    pipeline:
+      - {id: pa, op: project, from: a, keep: [ORDER_ID, REGION, AMOUNT]}
+      - {id: pb, op: project, from: b, keep: [ORDER_ID, REGION, AMOUNT]}
+      - {id: u, op: union, inputs: [pa, pb], mode: all, by: name}
+    output: {from: u, keys: [ORDER_ID]}

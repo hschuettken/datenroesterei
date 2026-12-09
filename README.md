@@ -107,6 +107,22 @@ document. Default mode uses only published REST APIs; the optional internal mode
 planning-object definitions over **unsupported internal endpoints** — test or showcase tenants
 only, with approval, no warranty.
 
+### [`dsp-graphical-view-generator/`](dsp-graphical-view-generator/) — generate graphical Datasphere views from a spec
+
+A standalone Python tool (standard library only, optional PyYAML) that turns a short YAML spec into
+**import-ready CSN files for graphical views** — `definitions` *and* the undocumented
+`editorSettings.<View>.uiModel`, laid out with straight arrows. Without that `uiModel` Datasphere
+imports a CSN as an SQL view; with it you get the graphical view, with the same column lineage the
+editor would have written. It reads real exports back into the same model (round trip), validates
+them against the rules learned from real imports (HAVING on an aggregation node, cross-space sources
+without the space prefix, text views with several text columns, filters that see only their direct
+predecessor …), and scaffolds a project for a new customer (`new`). Project-specific settings such as
+naming conventions live in profiles, not in the core. Operations: project, filter, calculated columns,
+aggregation, join, union; text, hierarchy, dimension and fact views with associations; several
+hierarchies on one output; cross-space sources. Includes the spec reference, a format reference of the
+`uiModel`, runnable examples with synthetic sources and a test suite. The format is unsupported and can
+change with any release — every feature is marked with how far it was verified.
+
 ---
 
 ## A note on what these documents are
@@ -133,7 +149,7 @@ non-production tenant first. Full text, in English and German: **[DISCLAIMER.md]
 - **Documentation** — [CC BY 4.0](LICENSE): reuse and adapt freely, with attribution. §5 of the
   licence excludes warranties and liability to the extent permitted by applicable law.
 - **ABAP source** — [MIT](abap-table-export/LICENSE).
-- **Python source** — [MIT](sac-hierarchy-api/LICENSE), [MIT](sac-app-inventory/LICENSE).
+- **Python source** — [MIT](sac-hierarchy-api/LICENSE), [MIT](sac-app-inventory/LICENSE), [MIT](dsp-graphical-view-generator/LICENSE).
 - **Code snippets in `agent-operated-sap/`** — [MIT](agent-operated-sap/LICENSE); the prose there is CC BY 4.0.
 
 The MIT licence provides the software "as is", without warranty of any kind. The

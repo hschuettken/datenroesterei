@@ -1,0 +1,36 @@
+# Example 5 - a profile in use: names, business names, calculated columns and parameters follow the checks of
+# profiles/example-naming.yaml; violations are reported as warnings (build with -v).
+package:
+  name: DEMO_05_NAMING
+  space: DEMO_SPACE
+  profile: example-naming           # looked up in profiles/ next to this folder (or its parents), then in the tool folder
+  catalog: ["sources/*.csn.json"]
+  timestamps:
+    SALES_ORDERS: {mod: 1700000000000, dep: 1700000000001, status: "1"}
+views:
+  - view: SalesOrders
+    label: "Sales orders"
+    usage: relational
+    sources:
+      o: {object: SALES_ORDERS}
+    pipeline:
+      - {id: p1, op: project, from: o, keep: [ORDER_ID, REGION, ORDER_DATE, AMOUNT]}
+      - {id: f1, op: filter, from: p1, where: "ORDER_DATE >= :P_FromDate"}
+      - id: c
+        op: calc
+        from: f1
+        add: [{name: Calc_Year, type: "string(4)", label: Calendar year, expr: "LEFT(TO_VARCHAR(ORDER_DATE), 4)"}]
+    output:
+      from: c
+      keys: [ORDER_ID]
+      parameters: [{name: P_FromDate, label: From date, type: date, default: "2024-01-01"}]
+
+  - view: SalesByRegion_EXP         # *_EXP = exposed (consumption.external is set automatically)
+    label: "Sales by region"
+    usage: fact
+    sources:
+      s: {object: SalesOrders}
+    pipeline:
+      - {id: p1, op: project, from: s, keep: [REGION, AMOUNT]}
+      - {id: ag, op: aggregate, from: p1, measures: {AMOUNT: SUM}}
+    output: {from: ag}

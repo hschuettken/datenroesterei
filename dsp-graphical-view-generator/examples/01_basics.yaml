@@ -1,0 +1,56 @@
+# Example 1 - one op per view: project, filter, calc, aggregate (all relational views, no profile, no naming checks).
+# Build:  python3 -m dsp_gv build examples/01_basics.yaml -o out/01_basics
+package:
+  name: DEMO_01_BASICS
+  space: DEMO_SPACE
+  catalog: ["sources/*.csn.json"]
+  timestamps:
+    SALES_ORDERS: {mod: 1700000000000, dep: 1700000000001, status: "1"}
+    SALES_ORDERS_ARCHIVE: {mod: 1700000000000, dep: 1700000000001, status: "1"}
+    REGION: {mod: 1700000000000, dep: 1700000000001, status: "1"}
+    REGION_TEXT: {mod: 1700000000000, dep: 1700000000001, status: "1"}
+    COST_CENTER: {mod: 1700000000000, dep: 1700000000001, status: "1"}
+    FX_RATES: {mod: 1700000000000, dep: 1700000000001, status: "1"}
+views:
+  - view: OrdersEu
+    label: "Orders of region EU"
+    usage: relational
+    description: "Open orders of region EU, reduced columns and renamed"
+    sources:
+      o: {object: SALES_ORDERS}
+    pipeline:
+      - {id: p1, op: project, from: o}                                         # all columns (a filter sees only the columns of its predecessor)
+      - {id: f1, op: filter, from: p1, where: "REGION = 'EU' AND STATUS <> 'X'"}
+      - {id: p2, op: project, from: f1, keep: {ORDER_ID: ORDER_ID, ORDER_DATE: ORDER_DATE, AMOUNT: NET_AMOUNT, COST_CENTER: COST_CENTER}}
+    output:
+      from: p2
+      keys: [ORDER_ID]
+      columns:
+        NET_AMOUNT: {label: Net amount}
+
+  - view: OrdersWithYear
+    label: "Orders with calendar year"
+    usage: relational
+    sources:
+      o: {object: SALES_ORDERS}
+    pipeline:
+      - {id: p1, op: project, from: o, keep: [ORDER_ID, ORDER_DATE, AMOUNT]}
+      - id: c
+        op: calc
+        from: p1
+        add:
+          - {name: ORDER_YEAR, type: "string(4)", label: Calendar year, expr: "LEFT(TO_VARCHAR(ORDER_DATE), 4)"}
+          - {name: BIG_ORDER, type: "string(1)", label: Big order, expr: "CASE WHEN AMOUNT >= 1000 THEN 'X' ELSE ' ' END"}
+      - {id: p2, op: project, from: c, keep: [ORDER_ID, ORDER_YEAR, BIG_ORDER, AMOUNT]}
+    output: {from: p2, keys: [ORDER_ID]}
+
+  - view: AmountPerRegion
+    label: "Amount per region"
+    usage: relational
+    sources:
+      o: {object: SALES_ORDERS}
+    pipeline:
+      - {id: p1, op: project, from: o, keep: [REGION, AMOUNT]}
+      - {id: ag, op: aggregate, from: p1, measures: {AMOUNT: SUM}}                # all other columns are grouping columns
+      - {id: fl, op: filter, from: ag, where: "AMOUNT >= 10000"}                  # "HAVING" = a filter node AFTER the aggregation
+    output: {from: fl, keys: [REGION]}

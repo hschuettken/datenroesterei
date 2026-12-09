@@ -1,0 +1,86 @@
+# Example 3 - star schema: text view, hierarchy view, dimension (with text + hierarchy association) and fact (with dimension associations).
+# Views are built in file order; an association target must be defined earlier in the same file (or in a package named in `uses`).
+package:
+  name: DEMO_03_STAR
+  space: DEMO_SPACE
+  catalog: ["sources/*.csn.json"]
+  timestamps:
+    SALES_ORDERS: {mod: 1700000000000, dep: 1700000000001, status: "1"}
+    SALES_ORDERS_ARCHIVE: {mod: 1700000000000, dep: 1700000000001, status: "1"}
+    REGION: {mod: 1700000000000, dep: 1700000000001, status: "1"}
+    REGION_TEXT: {mod: 1700000000000, dep: 1700000000001, status: "1"}
+    COST_CENTER: {mod: 1700000000000, dep: 1700000000001, status: "1"}
+    FX_RATES: {mod: 1700000000000, dep: 1700000000001, status: "1"}
+views:
+  - view: CostCenterText
+    label: "Cost center text"
+    usage: text
+    sources:
+      c: {object: COST_CENTER}
+    pipeline:
+      - {id: p1, op: project, from: c, keep: {CCTR_ID: CCTR_ID, NAME: TXT}}
+      - id: c1
+        op: calc
+        from: p1
+        add: [{name: LANGU, type: "string(2)", label: Language, expr: "'EN'"}]
+      - {id: p2, op: project, from: c1, keep: [CCTR_ID, LANGU, TXT]}
+    output:
+      from: p2
+      keys: [CCTR_ID, LANGU]
+      labels: {CCTR_ID: TXT}                                        # key -> text column (labelElement)
+      columns:
+        LANGU: {semantic: "@Semantics.language"}
+        TXT: {semantic: "@Semantics.text"}                        # exactly ONE @Semantics.text column per text view
+
+  - view: CostCenterHierarchy
+    label: "Cost center hierarchy"
+    usage: hierarchy
+    sources:
+      c: {object: COST_CENTER}
+    pipeline:
+      - {id: p1, op: project, from: c, keep: [CCTR_ID, PARENT_ID]}
+    output:
+      from: p1
+      keys: [CCTR_ID]
+      hierarchies:
+        - {name: H_CCTR, label: Cost center tree, parent: PARENT_ID, child: CCTR_ID}
+
+  - view: CostCenterDim
+    label: "Cost center"
+    usage: dimension
+    sources:
+      c: {object: COST_CENTER}
+    pipeline:
+      - {id: p1, op: project, from: c, keep: [CCTR_ID, PARENT_ID, RESPONSIBLE]}
+    output:
+      from: p1
+      keys: [CCTR_ID]
+      associations:
+        - {name: _Text, target: CostCenterText, kind: text, on: {CCTR_ID: CCTR_ID}}
+        - {name: _Hier, target: CostCenterHierarchy, kind: hierarchy, on: {CCTR_ID: CCTR_ID}}
+
+  - view: RegionDim
+    label: "Region"
+    usage: dimension
+    sources:
+      r: {object: REGION}
+    pipeline:
+      - {id: p1, op: project, from: r}
+    output: {from: p1, keys: [REGION]}
+
+  - view: SalesFact
+    label: "Sales fact"
+    usage: fact
+    sources:
+      o: {object: SALES_ORDERS}
+    pipeline:
+      - {id: p1, op: project, from: o, keep: [REGION, COST_CENTER, AMOUNT, QTY]}
+      - {id: ag, op: aggregate, from: p1, measures: {AMOUNT: SUM, QTY: SUM}}
+    output:
+      from: ag
+      associations:                                               # kind: fk = foreign key of a fact to a dimension
+        - {name: _Region, target: RegionDim, kind: fk, on: {REGION: REGION}}
+        - {name: _CostCenter, target: CostCenterDim, kind: fk, on: {COST_CENTER: CCTR_ID}}
+      columns:
+        AMOUNT: {label: Amount}
+        QTY: {label: Quantity}

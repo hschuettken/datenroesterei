@@ -1,0 +1,57 @@
+# Example 4 - cross-space source, view parameter, several hierarchies on one output, explicit column overrides.
+package:
+  name: DEMO_04_ADVANCED
+  space: DEMO_SPACE
+  catalog: ["sources/*.csn.json"]
+  timestamps:
+    SALES_ORDERS: {mod: 1700000000000, dep: 1700000000001, status: "1"}
+    SALES_ORDERS_ARCHIVE: {mod: 1700000000000, dep: 1700000000001, status: "1"}
+    REGION: {mod: 1700000000000, dep: 1700000000001, status: "1"}
+    REGION_TEXT: {mod: 1700000000000, dep: 1700000000001, status: "1"}
+    COST_CENTER: {mod: 1700000000000, dep: 1700000000001, status: "1"}
+    FX_RATES: {mod: 1700000000000, dep: 1700000000001, status: "1"}
+views:
+  - view: OrdersInEur
+    label: "Orders converted with an exchange rate (cross-space source)"
+    usage: relational
+    sources:
+      o: {object: SALES_ORDERS}
+      fx: {object: FX_RATES, space: SHARED_SPACE}      # lives in another space: needs the space prefix; object must be SHARED with DEMO_SPACE
+    pipeline:
+      - {id: po, op: project, from: o, keep: [ORDER_ID, CURRENCY, AMOUNT]}
+      - {id: pf, op: project, from: fx, keep: {CURRENCY: FX_CURRENCY, RATE: FX_RATE}}
+      - {id: j, op: join, left: po, right: pf, type: inner, on: [[CURRENCY, FX_CURRENCY]]}
+      - id: c
+        op: calc
+        from: j
+        add: [{name: AMOUNT_EUR, type: "decimal(17,2)", label: Amount in EUR, expr: "AMOUNT * FX_RATE"}]
+      - {id: p2, op: project, from: c, keep: [ORDER_ID, CURRENCY, AMOUNT, AMOUNT_EUR]}
+    output: {from: p2, keys: [ORDER_ID]}
+
+  - view: OrdersFromDate
+    label: "Orders from a date (view parameter)"
+    usage: relational
+    sources:
+      o: {object: SALES_ORDERS}
+    pipeline:
+      - {id: p1, op: project, from: o, keep: [ORDER_ID, ORDER_DATE, AMOUNT]}
+      - {id: f1, op: filter, from: p1, where: "ORDER_DATE >= :P_FromDate"}      # :PARAM references a view parameter
+    output:
+      from: f1
+      keys: [ORDER_ID]
+      parameters:
+        - {name: P_FromDate, label: From date, type: date, default: "2024-01-01"}
+
+  - view: CostCenterTwoTrees
+    label: "Cost center with two hierarchies"
+    usage: hierarchy
+    sources:
+      c: {object: COST_CENTER}
+    pipeline:
+      - {id: p1, op: project, from: c, keep: [CCTR_ID, PARENT_ID, RESPONSIBLE]}
+    output:
+      from: p1
+      keys: [CCTR_ID]
+      hierarchies:
+        - {name: H_BY_PARENT, label: By parent, parent: PARENT_ID, child: CCTR_ID}
+        - {name: H_BY_RESPONSIBLE, label: By responsible, parent: RESPONSIBLE, child: CCTR_ID}

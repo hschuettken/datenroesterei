@@ -1,0 +1,9 @@
+# Example profile: generic naming checks (warnings, nothing is enforced). Copy and adapt for your own project.
+# Selected in a spec with `package: {profile: example-naming}`; list profiles with `python3 -m dsp_gv profiles examples`.
+description: Example - PascalCase view names, business names without parentheses, exposure suffix _EXP, calc prefix, parameter prefix
+naming:
+  view_name_regex: '^[A-Z][A-Za-z0-9]*$'     # checked without the exposure suffix
+  label_regex: '^[^()]+$'                    # business names without parentheses
+  exposed_suffix: _EXP                       # views with this suffix get consumption.external = true automatically
+  calc_prefixes: [Calc_]                     # calculated columns should start with this (hint)
+  param_prefix: P_                           # view parameters should start with this (hint)

@@ -1,0 +1,264 @@
+{
+ "definitions": {
+  "SALES_ORDERS": {
+   "kind": "entity",
+   "@EndUserText.label": "Sales orders",
+   "@ObjectModel.modelingPattern": {
+    "#": "DATA_STRUCTURE"
+   },
+   "@ObjectModel.supportedCapabilities": [
+    {
+     "#": "DATA_STRUCTURE"
+    }
+   ],
+   "elements": {
+    "ORDER_ID": {
+     "@EndUserText.label": "Order",
+     "type": "cds.String",
+     "length": 10,
+     "key": true,
+     "notNull": true
+    },
+    "REGION": {
+     "@EndUserText.label": "Region",
+     "type": "cds.String",
+     "length": 4
+    },
+    "COUNTRY": {
+     "@EndUserText.label": "Country",
+     "type": "cds.String",
+     "length": 3
+    },
+    "COST_CENTER": {
+     "@EndUserText.label": "Cost center",
+     "type": "cds.String",
+     "length": 8
+    },
+    "ORDER_DATE": {
+     "@EndUserText.label": "Order date",
+     "type": "cds.Date"
+    },
+    "AMOUNT": {
+     "@EndUserText.label": "Amount",
+     "type": "cds.Decimal",
+     "precision": 17,
+     "scale": 2
+    },
+    "QTY": {
+     "@EndUserText.label": "Quantity",
+     "type": "cds.Decimal",
+     "precision": 17,
+     "scale": 2
+    },
+    "CURRENCY": {
+     "@EndUserText.label": "Currency",
+     "type": "cds.String",
+     "length": 3
+    },
+    "STATUS": {
+     "@EndUserText.label": "Status",
+     "type": "cds.String",
+     "length": 1
+    }
+   }
+  },
+  "SALES_ORDERS_ARCHIVE": {
+   "kind": "entity",
+   "@EndUserText.label": "Sales orders (archive)",
+   "@ObjectModel.modelingPattern": {
+    "#": "DATA_STRUCTURE"
+   },
+   "@ObjectModel.supportedCapabilities": [
+    {
+     "#": "DATA_STRUCTURE"
+    }
+   ],
+   "elements": {
+    "ORDER_ID": {
+     "@EndUserText.label": "Order",
+     "type": "cds.String",
+     "length": 10,
+     "key": true,
+     "notNull": true
+    },
+    "REGION": {
+     "@EndUserText.label": "Region",
+     "type": "cds.String",
+     "length": 4
+    },
+    "COUNTRY": {
+     "@EndUserText.label": "Country",
+     "type": "cds.String",
+     "length": 3
+    },
+    "COST_CENTER": {
+     "@EndUserText.label": "Cost center",
+     "type": "cds.String",
+     "length": 8
+    },
+    "ORDER_DATE": {
+     "@EndUserText.label": "Order date",
+     "type": "cds.Date"
+    },
+    "AMOUNT": {
+     "@EndUserText.label": "Amount",
+     "type": "cds.Decimal",
+     "precision": 17,
+     "scale": 2
+    },
+    "QTY": {
+     "@EndUserText.label": "Quantity",
+     "type": "cds.Decimal",
+     "precision": 17,
+     "scale": 2
+    },
+    "CURRENCY": {
+     "@EndUserText.label": "Currency",
+     "type": "cds.String",
+     "length": 3
+    },
+    "STATUS": {
+     "@EndUserText.label": "Status",
+     "type": "cds.String",
+     "length": 1
+    }
+   }
+  },
+  "REGION": {
+   "kind": "entity",
+   "@EndUserText.label": "Region",
+   "@ObjectModel.modelingPattern": {
+    "#": "ANALYTICAL_DIMENSION"
+   },
+   "@ObjectModel.supportedCapabilities": [
+    {
+     "#": "ANALYTICAL_DIMENSION"
+    }
+   ],
+   "elements": {
+    "REGION": {
+     "@EndUserText.label": "Region",
+     "type": "cds.String",
+     "length": 4,
+     "key": true,
+     "notNull": true,
+     "@Analytics.dimension": true
+    },
+    "NAME": {
+     "@EndUserText.label": "Name",
+     "type": "cds.String",
+     "length": 40,
+     "@Analytics.dimension": true
+    }
+   }
+  },
+  "REGION_TEXT": {
+   "kind": "entity",
+   "@EndUserText.label": "Region text",
+   "@ObjectModel.modelingPattern": {
+    "#": "LANGUAGE_DEPENDENT_TEXT"
+   },
+   "@ObjectModel.supportedCapabilities": [
+    {
+     "#": "LANGUAGE_DEPENDENT_TEXT"
+    }
+   ],
+   "elements": {
+    "REGION": {
+     "@EndUserText.label": "Region",
+     "type": "cds.String",
+     "length": 4,
+     "key": true,
+     "notNull": true
+    },
+    "LANGU": {
+     "@EndUserText.label": "Language",
+     "type": "cds.String",
+     "length": 2,
+     "key": true,
+     "notNull": true,
+     "@Semantics.language": true
+    },
+    "TXT": {
+     "@EndUserText.label": "Text",
+     "type": "cds.String",
+     "length": 40,
+     "@Semantics.text": true
+    },
+    "LONG_TEXT": {
+     "@EndUserText.label": "Long text",
+     "type": "cds.String",
+     "length": 120,
+     "@Semantics.text": true
+    }
+   }
+  },
+  "COST_CENTER": {
+   "kind": "entity",
+   "@EndUserText.label": "Cost center",
+   "@ObjectModel.modelingPattern": {
+    "#": "DATA_STRUCTURE"
+   },
+   "@ObjectModel.supportedCapabilities": [
+    {
+     "#": "DATA_STRUCTURE"
+    }
+   ],
+   "elements": {
+    "CCTR_ID": {
+     "@EndUserText.label": "Cost center",
+     "type": "cds.String",
+     "length": 8,
+     "key": true,
+     "notNull": true
+    },
+    "PARENT_ID": {
+     "@EndUserText.label": "Parent",
+     "type": "cds.String",
+     "length": 8
+    },
+    "NAME": {
+     "@EndUserText.label": "Name",
+     "type": "cds.String",
+     "length": 40
+    },
+    "VALID_TO": {
+     "@EndUserText.label": "Valid to",
+     "type": "cds.Date"
+    },
+    "RESPONSIBLE": {
+     "@EndUserText.label": "Responsible",
+     "type": "cds.String",
+     "length": 12
+    }
+   }
+  },
+  "FX_RATES": {
+   "kind": "entity",
+   "@EndUserText.label": "Exchange rates (lives in another space)",
+   "@ObjectModel.modelingPattern": {
+    "#": "DATA_STRUCTURE"
+   },
+   "@ObjectModel.supportedCapabilities": [
+    {
+     "#": "DATA_STRUCTURE"
+    }
+   ],
+   "elements": {
+    "CURRENCY": {
+     "@EndUserText.label": "Currency",
+     "type": "cds.String",
+     "length": 3,
+     "key": true,
+     "notNull": true
+    },
+    "RATE": {
+     "@EndUserText.label": "Rate",
+     "type": "cds.Decimal",
+     "precision": 17,
+     "scale": 6
+    }
+   }
+  }
+ }
+}

@@ -1,0 +1,17 @@
+[project]
+name = "dsp-gv"
+version = "0.3.0"
+description = "Generator, parser, validator and layout for graphical SAP Datasphere views (CSN with editorSettings.uiModel)"
+license = {text = "MIT"}
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+yaml = ["pyyaml>=5"]
+
+[project.scripts]
+dsp-gv = "dsp_gv.cli:main"
+
+[tool.setuptools]
+packages = ["dsp_gv"]
